@@ -1,0 +1,51 @@
+# Data & artifacts — never commit
+/data/
+/results/
+/logs/
+**/*.parquet
+**/*.feather
+**/*.h5
+**/*.hdf5
+**/*.pkl
+**/*.pickle
+**/*.joblib
+**/*.npz
+**/*.csv
+**/*.tsv
+**/*.xlsx
+**/*.xls
+**/*.zip
+**/*.7z
+**/*.rar
+**/*.gz
+**/*.tar
+
+# Python / notebook caches
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+**/.ipynb_checkpoints/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local secrets
+.env
+.env.*
+!.env.example
+**/credentials*.json
+**/secrets*.json
+**/*token*
