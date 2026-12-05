@@ -1,0 +1,74 @@
+{
+  "method": "POST",
+  "path": "/models/load",
+  "http": 200,
+  "input": {
+    "model_upload": true,
+    "prediction_data_mode": "historical",
+    "week": "2026-08-10"
+  },
+  "output": {
+    "available_weeks_tail": [
+      "2026-10-19",
+      "2026-10-26",
+      "2026-11-02"
+    ],
+    "entry_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m\\2026-08-10",
+    "latency_ms": 193.66,
+    "model_upload": true,
+    "n_entry_features": 114,
+    "n_path_features": 237,
+    "ok": true,
+    "oot_start": "2026-08-10",
+    "oot_week": "2026-08-10",
+    "path_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m\\2026-08-10",
+    "predict_from": "2026-08-10",
+    "predict_to": "2026-08-14",
+    "prediction": {
+      "config_default": "historical",
+      "live_parquet_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive",
+      "modes": {
+        "historical": "Prepare from canonical raw; decide may use scored-book features.",
+        "live_hybrid": "Priors from historical; same-day bars from /feed/minute live parquet."
+      },
+      "prediction_data_mode": "historical",
+      "write_live_parquet_on_feed": true
+    },
+    "prediction_data_mode": "historical",
+    "prediction_end": "2026-08-14",
+    "prediction_start": "2026-08-10",
+    "resolve": {
+      "oot_monday": "2026-08-10",
+      "source": "week"
+    },
+    "thr": {
+      "n_weeks": 232,
+      "ok": true,
+      "path": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet",
+      "tail": [
+        [
+          "2026-10-05",
+          0.75
+        ],
+        [
+          "2026-10-12",
+          0.75
+        ],
+        [
+          "2026-10-19",
+          0.75
+        ],
+        [
+          "2026-10-26",
+          0.75
+        ],
+        [
+          "2026-11-02",
+          0.75
+        ]
+      ]
+    },
+    "thr_applied": 0.75,
+    "train_end": "2026-08-07"
+  }
+}

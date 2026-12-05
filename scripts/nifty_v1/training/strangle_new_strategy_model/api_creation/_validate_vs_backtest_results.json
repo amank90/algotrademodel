@@ -1,0 +1,375 @@
+{
+  "n": 5,
+  "n_pass": 5,
+  "n_fail": 0,
+  "results": [
+    {
+      "trade_id": 16463,
+      "TradeDate": "2026-11-02",
+      "oot_monday": "2026-11-02",
+      "bt_entry": "2026-11-02 12:15:00",
+      "bt_exit": "2026-11-02 15:15:00",
+      "bt_exit_reason": "hold_to_last_path",
+      "bt_wing_k": 2,
+      "bt_p120": 0.778910121386646,
+      "bt_thr_entry": 0.75,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "first_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.75,
+      "path_from_scored_book": {
+        "expected_exit_reason": "hold_to_last_path",
+        "expected_exit_datetime": "2026-11-02 15:15:00",
+        "latch_p_path": null,
+        "latch_pred": null
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2026-11-02 14:15:00",
+          "exit": "2026-11-02 15:15:00",
+          "p_path": 0.6348164933963911,
+          "below": false
+        },
+        {
+          "horizon_min": 240,
+          "pred": "2026-11-02 14:15:00",
+          "exit": "2026-11-02 15:15:00",
+          "p_path": 0.6353539984777609,
+          "below": false
+        },
+        {
+          "horizon_min": 300,
+          "pred": "2026-11-02 14:15:00",
+          "exit": "2026-11-02 15:15:00",
+          "p_path": 0.6363567734919836,
+          "below": false
+        },
+        {
+          "horizon_min": 360,
+          "pred": "2026-11-02 14:15:00",
+          "exit": "2026-11-02 15:15:00",
+          "p_path": 0.6363567734919836,
+          "below": false
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 2,
+        "p120": 0.778910121386646,
+        "thr_applied": 0.75
+      },
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2026-11-02 14:15:00",
+        "p_path": 0.6348164933963911,
+        "path_action": "hold",
+        "source": "scored_book",
+        "scored_p_path": 0.6348164933963911
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "hold_to_last_path",
+        "p_path": 0.6348164933963911
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 16469,
+      "TradeDate": "2026-11-03",
+      "oot_monday": "2026-11-02",
+      "bt_entry": "2026-11-03 10:00:00",
+      "bt_exit": "2026-11-03 15:15:00",
+      "bt_exit_reason": "hold_to_last_path",
+      "bt_wing_k": 2,
+      "bt_p120": 0.8814056714557355,
+      "bt_thr_entry": 0.75,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "first_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.75,
+      "path_from_scored_book": {
+        "expected_exit_reason": "hold_to_last_path",
+        "expected_exit_datetime": "2026-11-03 15:15:00",
+        "latch_p_path": null,
+        "latch_pred": null
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2026-11-03 12:00:00",
+          "exit": "2026-11-03 13:00:00",
+          "p_path": 0.7800337052033751,
+          "below": false
+        },
+        {
+          "horizon_min": 240,
+          "pred": "2026-11-03 13:00:00",
+          "exit": "2026-11-03 14:00:00",
+          "p_path": 0.9246369351212682,
+          "below": false
+        },
+        {
+          "horizon_min": 300,
+          "pred": "2026-11-03 14:00:00",
+          "exit": "2026-11-03 15:00:00",
+          "p_path": 0.9437838204240828,
+          "below": false
+        },
+        {
+          "horizon_min": 360,
+          "pred": "2026-11-03 14:15:00",
+          "exit": "2026-11-03 15:15:00",
+          "p_path": 0.9655285947303387,
+          "below": false
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 2,
+        "p120": 0.8814056714557355,
+        "thr_applied": 0.75
+      },
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2026-11-03 12:00:00",
+        "p_path": 0.7800337052033751,
+        "path_action": "hold",
+        "source": "scored_book",
+        "scored_p_path": 0.7800337052033751
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "hold_to_last_path",
+        "p_path": 0.7800337052033751
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 15944,
+      "TradeDate": "2026-09-04",
+      "oot_monday": "2026-08-31",
+      "bt_entry": "2026-09-04 10:00:00",
+      "bt_exit": "2026-09-04 13:00:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 1,
+      "bt_p120": 0.772256392527344,
+      "bt_thr_entry": 0.75,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "first_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.75,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2026-09-04 13:00:00",
+        "latch_p_path": 0.3740902030441626,
+        "latch_pred": "2026-09-04 12:00:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2026-09-04 12:00:00",
+          "exit": "2026-09-04 13:00:00",
+          "p_path": 0.3740902030441626,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.772256392527344,
+        "thr_applied": 0.75
+      },
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2026-09-04 12:00:00",
+        "p_path": 0.3740902030441626,
+        "path_action": "latch_exit",
+        "source": "scored_book",
+        "scored_p_path": 0.3740902030441626
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.3740902030441626
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 16020,
+      "TradeDate": "2026-09-11",
+      "oot_monday": "2026-09-07",
+      "bt_entry": "2026-09-11 10:15:00",
+      "bt_exit": "2026-09-11 13:15:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 1,
+      "bt_p120": 0.79423845349477,
+      "bt_thr_entry": 0.75,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "first_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.75,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2026-09-11 13:15:00",
+        "latch_p_path": 0.3997104423042212,
+        "latch_pred": "2026-09-11 12:15:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2026-09-11 12:15:00",
+          "exit": "2026-09-11 13:15:00",
+          "p_path": 0.3997104423042212,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.79423845349477,
+        "thr_applied": 0.75
+      },
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2026-09-11 12:15:00",
+        "p_path": 0.3997104423042212,
+        "path_action": "latch_exit",
+        "source": "scored_book",
+        "scored_p_path": 0.3997104423042212
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.3997104423042212
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 8220,
+      "TradeDate": "2024-05-09",
+      "oot_monday": "2024-05-06",
+      "bt_entry": "2024-05-09 09:45:00",
+      "bt_exit": "2024-05-09 14:40:00",
+      "bt_exit_reason": "stop_loss_5m",
+      "bt_wing_k": 1,
+      "bt_p120": 0.8100593161339239,
+      "bt_thr_entry": 0.75,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": null,
+        "path_exit_time_match": null,
+        "sl_note": "BT exited stop_loss_5m; path soft-exit expectation is informational only",
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "sl_api_fires": true
+      },
+      "api_thr_applied": 0.75,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2024-05-09 14:45:00",
+        "latch_p_path": 0.06426800007510422,
+        "latch_pred": "2024-05-09 13:45:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2024-05-09 11:45:00",
+          "exit": "2024-05-09 12:45:00",
+          "p_path": 0.7202735333085969,
+          "below": false
+        },
+        {
+          "horizon_min": 240,
+          "pred": "2024-05-09 12:45:00",
+          "exit": "2024-05-09 13:45:00",
+          "p_path": 0.5019292098789336,
+          "below": false
+        },
+        {
+          "horizon_min": 300,
+          "pred": "2024-05-09 13:45:00",
+          "exit": "2024-05-09 14:45:00",
+          "p_path": 0.06426800007510422,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.8100593161339239,
+        "thr_applied": 0.75
+      },
+      "api_sl_probe": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "stop_loss_5m",
+        "premium_return_pct": -4.122444444444445
+      },
+      "all_bool_pass": true
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "method": "POST",
+  "path": "/session/reset",
+  "http": 200,
+  "input": {
+    "trade_date": "2026-08-12",
+    "expiry": "2026-08-25",
+    "reset_entries": true
+  },
+  "output": {
+    "cache": {
+      "expiry": "2026-08-25",
+      "first_ts": "2026-08-12 09:15:00",
+      "has_prior_eod_spot": true,
+      "last_ts": "2026-08-12 09:44:00",
+      "n_bars": 30,
+      "spot_0915": 24441.45,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "disk_hydrate": {
+      "expiry": "2026-08-25",
+      "n_morning_bars": 30,
+      "prediction_data_mode": "historical",
+      "priors": {
+        "prior_day_range": 146.25,
+        "prior_eod_spot": 24450.25,
+        "prior_eod_vix": 11.88,
+        "r5_norm": null
+      },
+      "source": "disk",
+      "spot_0915": 24441.45,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "entries_remaining": 2,
+    "entries_today": 0,
+    "free_at": null,
+    "latency_ms": 179.41,
+    "live_day": null,
+    "max_entries_per_day": 2,
+    "ok": true,
+    "open_trade": null,
+    "path_scores_warmed": {
+      "n_entries": 15,
+      "n_path_steps": 60,
+      "sample_pred_clocks": [
+        "2026-08-12 11:45:00",
+        "2026-08-12 12:00:00",
+        "2026-08-12 12:15:00",
+        "2026-08-12 12:30:00",
+        "2026-08-12 12:45:00",
+        "2026-08-12 13:00:00"
+      ],
+      "trade_date": "2026-08-12",
+      "warmed": true
+    },
+    "prediction_data_mode": "historical",
+    "prediction_window": {
+      "oot_week": "2026-08-10",
+      "predict_from": "2026-08-10",
+      "predict_to": "2026-08-14"
+    },
+    "prepared": {
+      "entries_preserved": false,
+      "entries_today": 0,
+      "expiry": "2026-08-25",
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "session": {
+      "entries_remaining": 2,
+      "entries_today": 0,
+      "expiry": "2026-08-25",
+      "free_at": null,
+      "max_entries_per_day": 2,
+      "n_spot_bars": 30,
+      "open_trade": null,
+      "prepared": true,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "thr_applied": 0.75
+  }
+}

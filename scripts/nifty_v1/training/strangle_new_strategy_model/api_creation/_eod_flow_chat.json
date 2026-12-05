@@ -1,0 +1,862 @@
+[
+  {
+    "step": "1_load",
+    "endpoint": "POST /models/load",
+    "http": 200,
+    "input": {
+      "model_upload": true,
+      "prediction_data_mode": "historical",
+      "week": "2026-08-10"
+    },
+    "output": {
+      "available_weeks_tail": [
+        "2026-10-05",
+        "2026-10-12",
+        "2026-10-19",
+        "2026-10-26",
+        "2026-11-02"
+      ],
+      "entry_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m\\2026-08-10",
+      "latency_ms": 365.24,
+      "model_upload": true,
+      "n_entry_features": 114,
+      "n_path_features": 237,
+      "ok": true,
+      "oot_start": "2026-08-10",
+      "oot_week": "2026-08-10",
+      "path_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m\\2026-08-10",
+      "predict_from": "2026-08-10",
+      "predict_to": "2026-08-14",
+      "prediction": {
+        "config_default": "historical",
+        "live_parquet_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive",
+        "modes": {
+          "historical": "Prepare from canonical raw; decide may use scored-book features.",
+          "live_hybrid": "Priors from historical; same-day bars from /feed/minute live parquet."
+        },
+        "prediction_data_mode": "historical",
+        "write_live_parquet_on_feed": true
+      },
+      "prediction_data_mode": "historical",
+      "prediction_end": "2026-08-14",
+      "prediction_start": "2026-08-10",
+      "resolve": {
+        "oot_monday": "2026-08-10",
+        "source": "week"
+      },
+      "thr": {
+        "n_weeks": 232,
+        "ok": true,
+        "path": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet",
+        "tail": [
+          [
+            "2026-10-05",
+            0.75
+          ],
+          [
+            "2026-10-12",
+            0.75
+          ],
+          [
+            "2026-10-19",
+            0.75
+          ],
+          [
+            "2026-10-26",
+            0.75
+          ],
+          [
+            "2026-11-02",
+            0.75
+          ]
+        ]
+      },
+      "thr_applied": 0.75,
+      "train_end": "2026-08-07"
+    }
+  },
+  {
+    "step": "2_reset",
+    "endpoint": "POST /session/reset",
+    "http": 200,
+    "input": {
+      "trade_date": "2026-08-12",
+      "expiry": "2026-08-25",
+      "reset_entries": true
+    },
+    "output": {
+      "cache": {
+        "expiry": "2026-08-25",
+        "first_ts": "2026-08-12 09:15:00",
+        "has_prior_eod_spot": true,
+        "last_ts": "2026-08-12 10:30:00",
+        "n_bars": 31,
+        "spot_0915": 24441.45,
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "disk_hydrate": {
+        "expiry": "2026-08-25",
+        "n_morning_bars": 30,
+        "prediction_data_mode": "historical",
+        "priors": {
+          "prior_day_range": 146.25,
+          "prior_eod_spot": 24450.25,
+          "prior_eod_vix": 11.88,
+          "r5_norm": NaN
+        },
+        "source": "disk",
+        "spot_0915": 24441.45,
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "entries_remaining": 2,
+      "entries_today": 0,
+      "free_at": null,
+      "latency_ms": 265.01,
+      "live_day": null,
+      "max_entries_per_day": 2,
+      "ok": true,
+      "open_trade": null,
+      "path_scores_warmed": {
+        "n_entries": 15,
+        "n_path_steps": 60,
+        "sample_pred_clocks": [
+          "2026-08-12 11:45:00",
+          "2026-08-12 12:00:00",
+          "2026-08-12 12:15:00",
+          "2026-08-12 12:30:00",
+          "2026-08-12 12:45:00",
+          "2026-08-12 13:00:00"
+        ],
+        "trade_date": "2026-08-12",
+        "warmed": true
+      },
+      "prediction_data_mode": "historical",
+      "prediction_window": {
+        "oot_week": "2026-08-10",
+        "predict_from": "2026-08-10",
+        "predict_to": "2026-08-14"
+      },
+      "prepared": {
+        "entries_preserved": false,
+        "entries_today": 0,
+        "expiry": "2026-08-25",
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "session": {
+        "entries_remaining": 2,
+        "entries_today": 0,
+        "expiry": "2026-08-25",
+        "free_at": null,
+        "max_entries_per_day": 2,
+        "n_spot_bars": 30,
+        "open_trade": null,
+        "prepared": true,
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "thr_applied": 0.75
+    }
+  },
+  {
+    "step": "3_enter_1000",
+    "endpoint": "POST /decide",
+    "http": 200,
+    "input": {
+      "mode": "entry",
+      "datetime": "2026-08-12 10:00:00",
+      "expiry": "2026-08-25",
+      "spot_close": 24000.0,
+      "vix_close": 12.0,
+      "candidates": [
+        {
+          "wing_k": 1,
+          "pe_strike": 23950,
+          "ce_strike": 24050,
+          "pe_close": 100,
+          "ce_close": 100,
+          "spot_close": 24000.0,
+          "p120": 0.9,
+          "broke_sess_high": 0,
+          "broke_sess_low": 0,
+          "broke_roll15_high": 0,
+          "broke_roll15_low": 0,
+          "mins_below_support_15": 0.0,
+          "mins_above_resist_15": 0.0,
+          "expiry": "2026-08-25"
+        },
+        {
+          "wing_k": 2,
+          "pe_strike": 23900,
+          "ce_strike": 24100,
+          "pe_close": 85,
+          "ce_close": 85,
+          "spot_close": 24000.0,
+          "p120": 0.96,
+          "broke_sess_high": 0,
+          "broke_sess_low": 0,
+          "broke_roll15_high": 0,
+          "broke_roll15_low": 0,
+          "mins_below_support_15": 0.0,
+          "mins_above_resist_15": 0.0,
+          "expiry": "2026-08-25"
+        },
+        {
+          "wing_k": 3,
+          "pe_strike": 23850,
+          "ce_strike": 24150,
+          "pe_close": 70,
+          "ce_close": 70,
+          "spot_close": 24000.0,
+          "p120": 0.97,
+          "broke_sess_high": 0,
+          "broke_sess_low": 0,
+          "broke_roll15_high": 0,
+          "broke_roll15_low": 0,
+          "mins_below_support_15": 0.0,
+          "mins_above_resist_15": 0.0,
+          "expiry": "2026-08-25"
+        },
+        {
+          "wing_k": 4,
+          "pe_strike": 23800,
+          "ce_strike": 24200,
+          "pe_close": 55,
+          "ce_close": 55,
+          "spot_close": 24000.0,
+          "p120": 0.99,
+          "broke_sess_high": 0,
+          "broke_sess_low": 0,
+          "broke_roll15_high": 0,
+          "broke_roll15_low": 0,
+          "mins_below_support_15": 0.0,
+          "mins_above_resist_15": 0.0,
+          "expiry": "2026-08-25"
+        }
+      ]
+    },
+    "output": {
+      "datetime": "2026-08-12 10:00:00",
+      "entries_remaining": 1,
+      "entries_today": 1,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": null,
+        "last_path_action": null,
+        "last_path_horizon_min": null,
+        "last_path_pred_ts": null,
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      },
+      "feature_source": "request",
+      "latency_ms": 1.25,
+      "max_entries_per_day": 2,
+      "mode": "entry",
+      "ok": true,
+      "oot_week": "2026-08-10",
+      "prediction_data_mode": "historical",
+      "result": {
+        "action": "enter",
+        "entry_details": {
+          "ce_strike": 24050.0,
+          "entry_ce": 100.0,
+          "entry_credit": 200.0,
+          "entry_i": 1,
+          "entry_pe": 100.0,
+          "entry_spot": 24000.0,
+          "entry_ts": "2026-08-12 10:00:00",
+          "expiry": "2026-08-25",
+          "last_p_path": null,
+          "last_path_action": null,
+          "last_path_horizon_min": null,
+          "last_path_pred_ts": null,
+          "p120": 0.9,
+          "pe_strike": 23950.0,
+          "side": "SHORT_STRANGLE",
+          "soft_exit_at": null,
+          "soft_exit_reason": null,
+          "thr_applied": 0.75,
+          "wing_k": 1
+        },
+        "n_passed": 4,
+        "p120": 0.9,
+        "reason": "enter",
+        "thr_applied": 0.75
+      },
+      "session": {
+        "entries_remaining": 1,
+        "entries_today": 1,
+        "expiry": "2026-08-25",
+        "free_at": null,
+        "max_entries_per_day": 2,
+        "n_spot_bars": 31,
+        "open_trade": {
+          "ce_strike": 24050.0,
+          "entry_ce": 100.0,
+          "entry_credit": 200.0,
+          "entry_i": 1,
+          "entry_pe": 100.0,
+          "entry_spot": 24000.0,
+          "entry_ts": "2026-08-12 10:00:00",
+          "expiry": "2026-08-25",
+          "last_p_path": null,
+          "last_path_action": null,
+          "last_path_horizon_min": null,
+          "last_path_pred_ts": null,
+          "p120": 0.9,
+          "pe_strike": 23950.0,
+          "side": "SHORT_STRANGLE",
+          "soft_exit_at": null,
+          "soft_exit_reason": null,
+          "thr_applied": 0.75,
+          "wing_k": 1
+        },
+        "prepared": true,
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "thr_applied": 0.75
+    }
+  },
+  {
+    "step": "exit_120000",
+    "endpoint": "POST /decide",
+    "http": 200,
+    "input": {
+      "mode": "exit",
+      "datetime": "2026-08-12 12:00:00",
+      "expiry": "2026-08-25",
+      "pe_close": 100.0,
+      "ce_close": 100.0,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": null,
+        "last_path_action": null,
+        "last_path_horizon_min": null,
+        "last_path_pred_ts": null,
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      }
+    },
+    "output": {
+      "datetime": "2026-08-12 12:00:00",
+      "entries_remaining": 1,
+      "entries_today": 1,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": 0.5553847585011076,
+        "last_path_action": "hold",
+        "last_path_horizon_min": 180,
+        "last_path_pred_ts": "2026-08-12 12:00:00",
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      },
+      "feature_source": "request",
+      "latency_ms": 2.6,
+      "max_entries_per_day": 2,
+      "mode": "exit",
+      "ok": true,
+      "oot_week": "2026-08-10",
+      "p_path": 0.5553847585011076,
+      "path_action": "hold",
+      "path_model": {
+        "below_thr": false,
+        "called": true,
+        "horizon_min": 180,
+        "message": "p_path 0.5554 >= thr_path 0.45 -> hold; next horizon may re-score later",
+        "p_path": 0.5553847585011076,
+        "path_action": "hold",
+        "pred_datetime": "2026-08-12 12:00:00",
+        "scheduled_exit_datetime": "2026-08-12 13:00:00",
+        "source": "scored_book",
+        "thr_path": 0.45
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "note": "call path model at/after 12:00 (= exit 13:00 - 60m lead)",
+          "pred_datetime": "2026-08-12 12:00:00",
+          "scheduled_exit_datetime": "2026-08-12 13:00:00"
+        },
+        {
+          "horizon_min": 240,
+          "note": "call path model at/after 13:00 (= exit 14:00 - 60m lead)",
+          "pred_datetime": "2026-08-12 13:00:00",
+          "scheduled_exit_datetime": "2026-08-12 14:00:00"
+        },
+        {
+          "horizon_min": 300,
+          "note": "call path model at/after 14:00 (= exit 15:00 - 60m lead)",
+          "pred_datetime": "2026-08-12 14:00:00",
+          "scheduled_exit_datetime": "2026-08-12 15:00:00"
+        },
+        {
+          "horizon_min": 360,
+          "note": "call path model at/after 14:15 (= exit 15:15 - 60m lead)",
+          "pred_datetime": "2026-08-12 14:15:00",
+          "scheduled_exit_datetime": "2026-08-12 15:15:00"
+        }
+      ],
+      "prediction_data_mode": "historical",
+      "result": {
+        "action": "hold",
+        "entry_details": {
+          "ce_strike": 24050.0,
+          "entry_ce": 100.0,
+          "entry_credit": 200.0,
+          "entry_i": 1,
+          "entry_pe": 100.0,
+          "entry_spot": 24000.0,
+          "entry_ts": "2026-08-12 10:00:00",
+          "expiry": "2026-08-25",
+          "last_p_path": 0.5553847585011076,
+          "last_path_action": "hold",
+          "last_path_horizon_min": 180,
+          "last_path_pred_ts": "2026-08-12 12:00:00",
+          "p120": 0.9,
+          "pe_strike": 23950.0,
+          "side": "SHORT_STRANGLE",
+          "soft_exit_at": null,
+          "soft_exit_reason": null,
+          "thr_applied": 0.75,
+          "wing_k": 1
+        },
+        "next_path_checks": [
+          {
+            "exit": "2026-08-12 13:00:00",
+            "horizon_min": 180,
+            "pred": "2026-08-12 12:00:00"
+          },
+          {
+            "exit": "2026-08-12 14:00:00",
+            "horizon_min": 240,
+            "pred": "2026-08-12 13:00:00"
+          },
+          {
+            "exit": "2026-08-12 15:00:00",
+            "horizon_min": 300,
+            "pred": "2026-08-12 14:00:00"
+          }
+        ],
+        "path_model": {
+          "below_thr": false,
+          "called": true,
+          "horizon_min": 180,
+          "message": "p_path 0.5554 >= thr_path 0.45 -> hold; next horizon may re-score later",
+          "p_path": 0.5553847585011076,
+          "path_action": "hold",
+          "pred_datetime": "2026-08-12 12:00:00",
+          "scheduled_exit_datetime": "2026-08-12 13:00:00",
+          "source": "scored_book",
+          "thr_path": 0.45
+        },
+        "path_schedule": [
+          {
+            "horizon_min": 180,
+            "note": "call path model at/after 12:00 (= exit 13:00 - 60m lead)",
+            "pred_datetime": "2026-08-12 12:00:00",
+            "scheduled_exit_datetime": "2026-08-12 13:00:00"
+          },
+          {
+            "horizon_min": 240,
+            "note": "call path model at/after 13:00 (= exit 14:00 - 60m lead)",
+            "pred_datetime": "2026-08-12 13:00:00",
+            "scheduled_exit_datetime": "2026-08-12 14:00:00"
+          },
+          {
+            "horizon_min": 300,
+            "note": "call path model at/after 14:00 (= exit 15:00 - 60m lead)",
+            "pred_datetime": "2026-08-12 14:00:00",
+            "scheduled_exit_datetime": "2026-08-12 15:00:00"
+          },
+          {
+            "horizon_min": 360,
+            "note": "call path model at/after 14:15 (= exit 15:15 - 60m lead)",
+            "pred_datetime": "2026-08-12 14:15:00",
+            "scheduled_exit_datetime": "2026-08-12 15:15:00"
+          }
+        ],
+        "premium_return_pct": -0.05777777777777696,
+        "reason": "hold",
+        "sl_5m": -4.0
+      },
+      "session": {
+        "entries_remaining": 1,
+        "entries_today": 1,
+        "expiry": "2026-08-25",
+        "free_at": null,
+        "max_entries_per_day": 2,
+        "n_spot_bars": 32,
+        "open_trade": {
+          "ce_strike": 24050.0,
+          "entry_ce": 100.0,
+          "entry_credit": 200.0,
+          "entry_i": 1,
+          "entry_pe": 100.0,
+          "entry_spot": 24000.0,
+          "entry_ts": "2026-08-12 10:00:00",
+          "expiry": "2026-08-25",
+          "last_p_path": 0.5553847585011076,
+          "last_path_action": "hold",
+          "last_path_horizon_min": 180,
+          "last_path_pred_ts": "2026-08-12 12:00:00",
+          "p120": 0.9,
+          "pe_strike": 23950.0,
+          "side": "SHORT_STRANGLE",
+          "soft_exit_at": null,
+          "soft_exit_reason": null,
+          "thr_applied": 0.75,
+          "wing_k": 1
+        },
+        "prepared": true,
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "thr_applied": 0.75
+    }
+  },
+  {
+    "step": "exit_130000",
+    "endpoint": "POST /decide",
+    "http": 200,
+    "input": {
+      "mode": "exit",
+      "datetime": "2026-08-12 13:00:00",
+      "expiry": "2026-08-25",
+      "pe_close": 100.0,
+      "ce_close": 100.0,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": 0.5553847585011076,
+        "last_path_action": "hold",
+        "last_path_horizon_min": 180,
+        "last_path_pred_ts": "2026-08-12 12:00:00",
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      }
+    },
+    "output_summary": {
+      "action": "hold",
+      "reason": "hold",
+      "p_path": 0.5553847585011076,
+      "path_action": "hold"
+    }
+  },
+  {
+    "step": "exit_140000",
+    "endpoint": "POST /decide",
+    "http": 200,
+    "input": {
+      "mode": "exit",
+      "datetime": "2026-08-12 14:00:00",
+      "expiry": "2026-08-25",
+      "pe_close": 100.0,
+      "ce_close": 100.0,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": 0.5553847585011076,
+        "last_path_action": "hold",
+        "last_path_horizon_min": 180,
+        "last_path_pred_ts": "2026-08-12 12:00:00",
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      }
+    },
+    "output_summary": {
+      "action": "hold",
+      "reason": "hold",
+      "p_path": 0.5553847585011076,
+      "path_action": "hold"
+    }
+  },
+  {
+    "step": "exit_141500",
+    "endpoint": "POST /decide",
+    "http": 200,
+    "input": {
+      "mode": "exit",
+      "datetime": "2026-08-12 14:15:00",
+      "expiry": "2026-08-25",
+      "pe_close": 100.0,
+      "ce_close": 100.0,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": 0.5553847585011076,
+        "last_path_action": "hold",
+        "last_path_horizon_min": 180,
+        "last_path_pred_ts": "2026-08-12 12:00:00",
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      }
+    },
+    "output_summary": {
+      "action": "hold",
+      "reason": "hold",
+      "p_path": 0.5553847585011076,
+      "path_action": "hold"
+    }
+  },
+  {
+    "step": "exit_151500",
+    "endpoint": "POST /decide",
+    "http": 200,
+    "input": {
+      "mode": "exit",
+      "datetime": "2026-08-12 15:15:00",
+      "expiry": "2026-08-25",
+      "pe_close": 100.0,
+      "ce_close": 100.0,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": 0.5553847585011076,
+        "last_path_action": "hold",
+        "last_path_horizon_min": 180,
+        "last_path_pred_ts": "2026-08-12 12:00:00",
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      }
+    },
+    "output": {
+      "datetime": "2026-08-12 15:15:00",
+      "entries_remaining": 1,
+      "entries_today": 1,
+      "entry_details": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 10:00:00",
+        "expiry": "2026-08-25",
+        "last_p_path": 0.5553847585011076,
+        "last_path_action": "hold",
+        "last_path_horizon_min": 180,
+        "last_path_pred_ts": "2026-08-12 12:00:00",
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      },
+      "feature_source": "request",
+      "latency_ms": 2.76,
+      "max_entries_per_day": 2,
+      "mode": "exit",
+      "ok": true,
+      "oot_week": "2026-08-10",
+      "p_path": 0.5553847585011076,
+      "path_action": "exit",
+      "path_model": {
+        "below_thr": false,
+        "called": true,
+        "horizon_min": 180,
+        "message": "p_path 0.5554 >= thr_path 0.45 -> hold; next horizon may re-score later",
+        "p_path": 0.5553847585011076,
+        "path_action": "exit",
+        "pred_datetime": "2026-08-12 12:00:00",
+        "scheduled_exit_datetime": "2026-08-12 13:00:00",
+        "source": "scored_book",
+        "thr_path": 0.45
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "note": "call path model at/after 12:00 (= exit 13:00 - 60m lead)",
+          "pred_datetime": "2026-08-12 12:00:00",
+          "scheduled_exit_datetime": "2026-08-12 13:00:00"
+        },
+        {
+          "horizon_min": 240,
+          "note": "call path model at/after 13:00 (= exit 14:00 - 60m lead)",
+          "pred_datetime": "2026-08-12 13:00:00",
+          "scheduled_exit_datetime": "2026-08-12 14:00:00"
+        },
+        {
+          "horizon_min": 300,
+          "note": "call path model at/after 14:00 (= exit 15:00 - 60m lead)",
+          "pred_datetime": "2026-08-12 14:00:00",
+          "scheduled_exit_datetime": "2026-08-12 15:00:00"
+        },
+        {
+          "horizon_min": 360,
+          "note": "call path model at/after 14:15 (= exit 15:15 - 60m lead)",
+          "pred_datetime": "2026-08-12 14:15:00",
+          "scheduled_exit_datetime": "2026-08-12 15:15:00"
+        }
+      ],
+      "prediction_data_mode": "historical",
+      "result": {
+        "action": "exit",
+        "entry_details": {
+          "ce_strike": 24050.0,
+          "entry_ce": 100.0,
+          "entry_credit": 200.0,
+          "entry_i": 1,
+          "entry_pe": 100.0,
+          "entry_spot": 24000.0,
+          "entry_ts": "2026-08-12 10:00:00",
+          "expiry": "2026-08-25",
+          "last_p_path": 0.5553847585011076,
+          "last_path_action": "hold",
+          "last_path_horizon_min": 180,
+          "last_path_pred_ts": "2026-08-12 12:00:00",
+          "p120": 0.9,
+          "pe_strike": 23950.0,
+          "side": "SHORT_STRANGLE",
+          "soft_exit_at": null,
+          "soft_exit_reason": null,
+          "thr_applied": 0.75,
+          "wing_k": 1
+        },
+        "exit_ce": 100.0,
+        "exit_credit": 200.0,
+        "exit_pe": 100.0,
+        "exit_reason": "hold_to_last_path",
+        "free_at": "2026-08-12 15:30:00",
+        "held_minutes": 315,
+        "p_path": 0.5553847585011076,
+        "path_model": {
+          "below_thr": false,
+          "called": true,
+          "horizon_min": 180,
+          "message": "p_path 0.5554 >= thr_path 0.45 -> hold; next horizon may re-score later",
+          "p_path": 0.5553847585011076,
+          "path_action": "exit",
+          "pred_datetime": "2026-08-12 12:00:00",
+          "scheduled_exit_datetime": "2026-08-12 13:00:00",
+          "source": "scored_book",
+          "thr_path": 0.45
+        },
+        "path_schedule": [
+          {
+            "horizon_min": 180,
+            "note": "call path model at/after 12:00 (= exit 13:00 - 60m lead)",
+            "pred_datetime": "2026-08-12 12:00:00",
+            "scheduled_exit_datetime": "2026-08-12 13:00:00"
+          },
+          {
+            "horizon_min": 240,
+            "note": "call path model at/after 13:00 (= exit 14:00 - 60m lead)",
+            "pred_datetime": "2026-08-12 13:00:00",
+            "scheduled_exit_datetime": "2026-08-12 14:00:00"
+          },
+          {
+            "horizon_min": 300,
+            "note": "call path model at/after 14:00 (= exit 15:00 - 60m lead)",
+            "pred_datetime": "2026-08-12 14:00:00",
+            "scheduled_exit_datetime": "2026-08-12 15:00:00"
+          },
+          {
+            "horizon_min": 360,
+            "note": "call path model at/after 14:15 (= exit 15:15 - 60m lead)",
+            "pred_datetime": "2026-08-12 14:15:00",
+            "scheduled_exit_datetime": "2026-08-12 15:15:00"
+          }
+        ],
+        "premium_return_pct": -0.05777777777777696
+      },
+      "session": {
+        "entries_remaining": 1,
+        "entries_today": 1,
+        "expiry": "2026-08-25",
+        "free_at": "2026-08-12 15:30:00",
+        "max_entries_per_day": 2,
+        "n_spot_bars": 36,
+        "open_trade": null,
+        "prepared": true,
+        "spot_0916": 24399.5,
+        "trade_date": "2026-08-12"
+      },
+      "thr_applied": 0.75
+    }
+  }
+]

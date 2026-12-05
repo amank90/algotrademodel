@@ -1,0 +1,39 @@
+{
+  "method": "POST",
+  "path": "/feed/minute",
+  "http": 200,
+  "input": {
+    "datetime": "2026-08-12 10:30:00",
+    "expiry": "2026-08-25",
+    "spot_close": 24010.0,
+    "vix_close": 12.5,
+    "pe_close": 90.0,
+    "ce_close": 88.0,
+    "pe_strike": 23950.0,
+    "ce_strike": 24050.0
+  },
+  "output": {
+    "datetime": "2026-08-12 10:30:00",
+    "feed": {
+      "day_file": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_adaptive_5m_sl_minute\\2026-08-12.jsonl",
+      "n_minutes_in_memory": 1,
+      "store_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_adaptive_5m_sl_minute",
+      "trade_date": "2026-08-12"
+    },
+    "latency_ms": 54.22,
+    "n_minutes_in_memory": 1,
+    "ok": true,
+    "parquet": {
+      "datetime": "2026-08-12 10:30:00",
+      "ok": true,
+      "options_day": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive\\options\\2026\\days\\2026-08-12.parquet",
+      "spot_day": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive\\spot\\days\\2026-08-12.parquet",
+      "trade_date": "2026-08-12",
+      "vix_day": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive\\vix\\days\\2026-08-12.parquet"
+    },
+    "path": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_adaptive_5m_sl_minute\\2026-08-12.jsonl",
+    "session_note": "session_updated",
+    "stored": true,
+    "trade_date": "2026-08-12"
+  }
+}

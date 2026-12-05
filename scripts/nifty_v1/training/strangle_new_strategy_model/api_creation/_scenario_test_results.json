@@ -1,0 +1,172 @@
+{
+  "ok": true,
+  "n_pass": 33,
+  "n_fail": 0,
+  "results": [
+    {
+      "scenario": "H1_health",
+      "pass": true,
+      "detail": "mode=historical oot=2026-08-10 tag=b072_a070_lb60_w1234_sr5"
+    },
+    {
+      "scenario": "H2_strategy_config",
+      "pass": true,
+      "detail": "tag=b072_a070_lb60_w1234_sr5 sl=-4.0 max=2 cd=15"
+    },
+    {
+      "scenario": "H3_models_load",
+      "pass": true,
+      "detail": "week=2026-08-10 thr=0.75 n_entry=114 err=None"
+    },
+    {
+      "scenario": "H4_prepare",
+      "pass": true,
+      "detail": "spot_0916=24399.5 err=None"
+    },
+    {
+      "scenario": "A1_enter",
+      "pass": true,
+      "detail": "action=enter entries=1 wing=1"
+    },
+    {
+      "scenario": "A2_exit",
+      "pass": true,
+      "detail": "action=exit reason=stop_loss_5m entries=1"
+    },
+    {
+      "scenario": "A3_enter2",
+      "pass": true,
+      "detail": "action=enter reason=enter entries=2 remaining=0"
+    },
+    {
+      "scenario": "A4_exit2",
+      "pass": true,
+      "detail": "action=exit reason=stop_loss_5m entries=2"
+    },
+    {
+      "scenario": "A5_third_blocked",
+      "pass": true,
+      "detail": "action=no_entry reason=max_entries_reached remaining=0"
+    },
+    {
+      "scenario": "B1_enter",
+      "pass": true,
+      "detail": "action=enter"
+    },
+    {
+      "scenario": "B2_stop_loss_5m",
+      "pass": true,
+      "detail": "action=exit reason=stop_loss_5m ret=-4.122444444444445"
+    },
+    {
+      "scenario": "C1_cooldown",
+      "pass": true,
+      "detail": "action=no_entry reason=in_cooldown_period free_at=2026-08-12 10:20:00 mins=5 http=200 err=None"
+    },
+    {
+      "scenario": "C2_after_cooldown",
+      "pass": true,
+      "detail": "action=enter reason=enter http=200"
+    },
+    {
+      "scenario": "D0_enter_for_path",
+      "pass": true,
+      "detail": "action=enter"
+    },
+    {
+      "scenario": "D1_path_latch",
+      "pass": true,
+      "detail": "action=hold soft_exit_at=2026-08-12 13:00:00 path_model={'below_thr': True, 'called': True, 'horizon_min': 180, 'message': 'p_path 0.3000 < thr_path 0.45 -> soft-exit latched at 13:00; action until then = hold', 'p_path': 0.3, 'path_action': 'latch_exit', 'pred_datetime': '2026-08-12 12:00:00', 'scheduled_exit_datetime': '2026-08-12 13:00:00', 'source': 'request', 'thr_path': 0.45}"
+    },
+    {
+      "scenario": "D2_path_exit",
+      "pass": true,
+      "detail": "action=exit reason=path_exit path_model={'below_thr': True, 'called': True, 'horizon_min': 180, 'message': 'soft-exit time reached -> exit', 'p_path': 0.3, 'path_action': 'exit', 'pred_datetime': '2026-08-12 12:00:00', 'scheduled_exit_datetime': '2026-08-12 13:00:00', 'source': 'latched', 'thr_path': 0.45}"
+    },
+    {
+      "scenario": "E1_below_thr",
+      "pass": true,
+      "detail": "action=no_entry reason=andgate_not_met"
+    },
+    {
+      "scenario": "E2_sess_break",
+      "pass": true,
+      "detail": "action=no_entry reason=andgate_not_met"
+    },
+    {
+      "scenario": "E3_sr_mins",
+      "pass": true,
+      "detail": "action=no_entry reason=andgate_not_met"
+    },
+    {
+      "scenario": "E4_already_in_trade",
+      "pass": true,
+      "detail": "first=enter second=no_entry reason=already_in_trade http=200"
+    },
+    {
+      "scenario": "E5_hold",
+      "pass": true,
+      "detail": "action=hold reason=hold ret=-0.05777777777777696"
+    },
+    {
+      "scenario": "E6_prefer_lower_wing",
+      "pass": true,
+      "detail": "action=enter wing=1"
+    },
+    {
+      "scenario": "F1_no_prepare",
+      "pass": true,
+      "detail": "http=400 error=session prepared for 2026-08-12, but decide datetime is 2026-08-11. POST /session/prepare for 2026-08-11 first"
+    },
+    {
+      "scenario": "F2_outside_window",
+      "pass": true,
+      "detail": "http=400 action=None reason=None error=datetime time 09:00:00 outside API window 09:45:00\u201315:15:00"
+    },
+    {
+      "scenario": "F3_outside_entry_window",
+      "pass": true,
+      "detail": "http=400 action=None reason=None error=entry only 09:45-13:15"
+    },
+    {
+      "scenario": "F3b_between_entry_clocks",
+      "pass": true,
+      "detail": "http=400 action=None reason=None error=entry clocks are every 15m from 09:45-13:15 - in-between times not allowed"
+    },
+    {
+      "scenario": "F4_scored_book_needs_premiums",
+      "pass": true,
+      "detail": "http=400 error=use_scored_book entry requires pe_close + ce_close on the request (scored book has p120/filters but not live premiums)"
+    },
+    {
+      "scenario": "F5_exit_missing_marks",
+      "pass": true,
+      "detail": "http=400 error=exit requires pe_close and ce_close"
+    },
+    {
+      "scenario": "F6_feed_minute",
+      "pass": true,
+      "detail": "feed_ok=True note=session_updated status_ok=True"
+    },
+    {
+      "scenario": "F7_live_hybrid_mode",
+      "pass": true,
+      "detail": "load_mode=live_hybrid health_mode=live_hybrid"
+    },
+    {
+      "scenario": "F8_eod_exit",
+      "pass": true,
+      "detail": "action=exit reason=hold_to_last_path"
+    },
+    {
+      "scenario": "F9_exit_between_5m",
+      "pass": true,
+      "detail": "http=400 error=exit/SL/path only on 5m marks (got 10:07:00) - in-between times not allowed"
+    },
+    {
+      "scenario": "F10_path_hold_output",
+      "pass": true,
+      "detail": "action=hold path_model={'below_thr': False, 'called': True, 'horizon_min': 180, 'message': 'p_path 0.6000 >= thr_path 0.45 -> hold; next horizon may re-score later', 'p_path': 0.6, 'path_action': 'hold', 'pred_datetime': '2026-08-12 12:00:00', 'scheduled_exit_datetime': '2026-08-12 13:00:00', 'source': 'request', 'thr_path': 0.45}"
+    }
+  ]
+}

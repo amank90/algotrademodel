@@ -1,0 +1,57 @@
+{
+  "method": "GET",
+  "path": "/health",
+  "http": 200,
+  "input": null,
+  "output": {
+    "cache": {
+      "expiry": "2026-08-25",
+      "first_ts": "2026-08-12 09:15:00",
+      "has_prior_eod_spot": true,
+      "last_ts": "2026-08-12 09:44:00",
+      "n_bars": 30,
+      "spot_0915": 24441.45,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "entry_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m",
+    "models_loaded": true,
+    "ok": true,
+    "oot_week": "2026-08-10",
+    "path_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m",
+    "prediction_data_mode": "historical",
+    "session": {
+      "entries_remaining": 1,
+      "entries_today": 1,
+      "expiry": "2026-08-25",
+      "free_at": null,
+      "max_entries_per_day": 2,
+      "n_spot_bars": 31,
+      "open_trade": {
+        "ce_strike": 24050.0,
+        "entry_ce": 100.0,
+        "entry_credit": 200.0,
+        "entry_i": 1,
+        "entry_pe": 100.0,
+        "entry_spot": 24000.0,
+        "entry_ts": "2026-08-12 09:45:00",
+        "expiry": "2026-08-25",
+        "last_p_path": null,
+        "last_path_action": null,
+        "last_path_horizon_min": null,
+        "last_path_pred_ts": null,
+        "p120": 0.9,
+        "pe_strike": 23950.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      },
+      "prepared": true,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "strategy_tag": "b072_a070_lb60_w1234_sr5"
+  }
+}

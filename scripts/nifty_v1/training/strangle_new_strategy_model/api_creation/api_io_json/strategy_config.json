@@ -1,0 +1,58 @@
+{
+  "method": "GET",
+  "path": "/strategy/config",
+  "http": 200,
+  "input": null,
+  "output": {
+    "ok": true,
+    "prediction_data_mode": "historical",
+    "strategy": {
+      "block_roll15_break": true,
+      "block_sess_break": true,
+      "capital": 225000.0,
+      "decide_bar_min": 5,
+      "entry_clock_end": "13:15:00",
+      "entry_clock_start": "09:45:00",
+      "entry_clock_step_min": 15,
+      "eod_exit": "15:15:00",
+      "feed_end": "15:15:00",
+      "feed_start": "09:45:00",
+      "lot_size": 65,
+      "max_entries_per_day": 2,
+      "max_sr_mins_15": 5.0,
+      "path_horizons_min": [
+        180,
+        240,
+        300,
+        360
+      ],
+      "path_pred_lead_min": 60,
+      "prefer_lower_wing": true,
+      "reentry_cooldown_min": 15,
+      "sl_5m": -4.0,
+      "slip_entry": 0.005,
+      "slip_exit": 0.005,
+      "strike_step": 50.0,
+      "tag": "b072_a070_lb60_w1234_sr5",
+      "thr_base": 0.72,
+      "thr_floor": 0.75,
+      "thr_hi": 0.9,
+      "thr_lookback_days": 60,
+      "thr_mode": "week_lb60d_shrink_floor",
+      "thr_path": 0.45,
+      "thr_shrink_a": 0.7,
+      "wings_allow": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "thr": {
+      "formula": "clip(0.72+0.7*(raw-0.72), floor=0.75, hi=0.9)",
+      "loaded": true,
+      "n_weeks": 232,
+      "parquet": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet"
+    }
+  }
+}

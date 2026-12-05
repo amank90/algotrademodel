@@ -1,0 +1,38 @@
+{
+  "method": "POST",
+  "path": "/decide",
+  "http": 400,
+  "input": {
+    "mode": "exit",
+    "datetime": "2026-08-12 10:07:00",
+    "expiry": "2026-08-25",
+    "pe_close": 100.0,
+    "ce_close": 100.0,
+    "entry_details": {
+      "ce_strike": 24050.0,
+      "entry_ce": 100.0,
+      "entry_credit": 200.0,
+      "entry_i": 1,
+      "entry_pe": 100.0,
+      "entry_spot": 24000.0,
+      "entry_ts": "2026-08-12 10:00:00",
+      "expiry": "2026-08-25",
+      "last_p_path": null,
+      "last_path_action": null,
+      "last_path_horizon_min": null,
+      "last_path_pred_ts": null,
+      "p120": 0.9,
+      "pe_strike": 23950.0,
+      "side": "SHORT_STRANGLE",
+      "soft_exit_at": null,
+      "soft_exit_reason": null,
+      "thr_applied": 0.75,
+      "wing_k": 1
+    }
+  },
+  "output": {
+    "error": "exit/SL/path only on 5m marks (got 10:07:00) - in-between times not allowed",
+    "latency_ms": 0.97,
+    "ok": false
+  }
+}

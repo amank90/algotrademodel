@@ -1,0 +1,61 @@
+{
+  "method": "POST",
+  "path": "/decide",
+  "http": 200,
+  "input": {
+    "mode": "entry",
+    "datetime": "2026-08-12 11:00:00",
+    "expiry": "2026-08-25",
+    "spot_close": 24000.0,
+    "candidates": [
+      {
+        "wing_k": 1,
+        "pe_strike": 23950.0,
+        "ce_strike": 24050.0,
+        "pe_close": 100.0,
+        "ce_close": 100.0,
+        "spot_close": 24000.0,
+        "p120": 0.95,
+        "broke_sess_high": 0,
+        "broke_sess_low": 0,
+        "broke_roll15_high": 0,
+        "broke_roll15_low": 0,
+        "mins_below_support_15": 0.0,
+        "mins_above_resist_15": 0.0,
+        "expiry": "2026-08-25"
+      }
+    ]
+  },
+  "output": {
+    "datetime": "2026-08-12 11:00:00",
+    "entries_remaining": 0,
+    "entries_today": 2,
+    "feature_source": "request",
+    "latency_ms": 1.8,
+    "max_entries_per_day": 2,
+    "mode": "entry",
+    "ok": true,
+    "oot_week": "2026-08-10",
+    "prediction_data_mode": "historical",
+    "result": {
+      "action": "no_entry",
+      "entries_remaining": 0,
+      "entries_today": 2,
+      "max_entries_per_day": 2,
+      "reason": "max_entries_reached"
+    },
+    "session": {
+      "entries_remaining": 0,
+      "entries_today": 2,
+      "expiry": "2026-08-25",
+      "free_at": "2026-08-12 10:50:00",
+      "max_entries_per_day": 2,
+      "n_spot_bars": 37,
+      "open_trade": null,
+      "prepared": true,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "thr_applied": 0.75
+  }
+}

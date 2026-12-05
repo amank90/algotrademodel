@@ -1,0 +1,46 @@
+{
+  "method": "POST",
+  "path": "/decide",
+  "http": 200,
+  "input": {
+    "mode": "entry",
+    "use_scored_book": true,
+    "datetime": "2026-08-12 10:00:00",
+    "expiry": "2026-08-25",
+    "spot_close": 24300.0,
+    "pe_close": 80.0,
+    "ce_close": 75.0
+  },
+  "output": {
+    "datetime": "2026-08-12 10:00:00",
+    "entries_remaining": 2,
+    "entries_today": 0,
+    "feature_source": "scored_book",
+    "latency_ms": 7.02,
+    "max_entries_per_day": 2,
+    "mode": "entry",
+    "ok": true,
+    "oot_week": "2026-08-10",
+    "prediction_data_mode": "historical",
+    "result": {
+      "action": "no_entry",
+      "message": "no wing passed thr + trend filters",
+      "n_candidates": 1,
+      "reason": "andgate_not_met",
+      "thr_applied": 0.75
+    },
+    "session": {
+      "entries_remaining": 2,
+      "entries_today": 0,
+      "expiry": "2026-08-25",
+      "free_at": null,
+      "max_entries_per_day": 2,
+      "n_spot_bars": 32,
+      "open_trade": null,
+      "prepared": true,
+      "spot_0916": 24399.5,
+      "trade_date": "2026-08-12"
+    },
+    "thr_applied": 0.75
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "mode": "entry",
+  "datetime": "2026-08-12 10:00:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24000.0,
+  "vix_close": 12.0,
+  "candidates": [
+    {
+      "wing_k": 4,
+      "pe_strike": 23800,
+      "ce_strike": 24200,
+      "pe_close": 55,
+      "ce_close": 55,
+      "spot_close": 24000.0,
+      "p120": 0.99,
+      "broke_sess_high": 0,
+      "broke_sess_low": 0,
+      "broke_roll15_high": 0,
+      "broke_roll15_low": 0,
+      "mins_below_support_15": 0.0,
+      "mins_above_resist_15": 0.0,
+      "expiry": "2026-08-25"
+    },
+    {
+      "wing_k": 3,
+      "pe_strike": 23850,
+      "ce_strike": 24150,
+      "pe_close": 70,
+      "ce_close": 70,
+      "spot_close": 24000.0,
+      "p120": 0.97,
+      "broke_sess_high": 0,
+      "broke_sess_low": 0,
+      "broke_roll15_high": 0,
+      "broke_roll15_low": 0,
+      "mins_below_support_15": 0.0,
+      "mins_above_resist_15": 0.0,
+      "expiry": "2026-08-25"
+    },
+    {
+      "wing_k": 2,
+      "pe_strike": 23900,
+      "ce_strike": 24100,
+      "pe_close": 85,
+      "ce_close": 85,
+      "spot_close": 24000.0,
+      "p120": 0.96,
+      "broke_sess_high": 0,
+      "broke_sess_low": 0,
+      "broke_roll15_high": 0,
+      "broke_roll15_low": 0,
+      "mins_below_support_15": 0.0,
+      "mins_above_resist_15": 0.0,
+      "expiry": "2026-08-25"
+    },
+    {
+      "wing_k": 1,
+      "pe_strike": 23950,
+      "ce_strike": 24050,
+      "pe_close": 100,
+      "ce_close": 100,
+      "spot_close": 24000.0,
+      "p120": 0.9,
+      "broke_sess_high": 0,
+      "broke_sess_low": 0,
+      "broke_roll15_high": 0,
+      "broke_roll15_low": 0,
+      "mins_below_support_15": 0.0,
+      "mins_above_resist_15": 0.0,
+      "expiry": "2026-08-25"
+    }
+  ]
+}

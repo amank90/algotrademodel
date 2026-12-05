@@ -1,0 +1,20 @@
+{
+  "method": "GET",
+  "path": "/train/validate",
+  "http": 200,
+  "input": null,
+  "output": {
+    "ok": true,
+    "n_pass": 10,
+    "n_fail": 0,
+    "sample_week": "2026-11-02",
+    "summary_or_thr": {
+      "api_serves": "thr_applied from thr_week_lb60d_a070_floor075.parquet per OOT Monday",
+      "formula": "clip(0.72+0.7*(raw-0.72), floor=0.75, hi=0.9)",
+      "lookback_days": 60,
+      "n_mondays": 232
+    },
+    "failed": [],
+    "note": "full checks omitted in capture; call endpoint for complete payload"
+  }
+}

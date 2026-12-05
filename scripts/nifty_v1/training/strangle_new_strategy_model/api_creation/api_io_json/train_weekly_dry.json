@@ -1,0 +1,71 @@
+{
+  "method": "POST",
+  "path": "/train/weekly",
+  "http": 200,
+  "input": {
+    "oot_monday": "2026-08-10",
+    "execute_notebook": false
+  },
+  "output": {
+    "entry_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m",
+    "execute_notebook": false,
+    "finished_at": "2026-12-05T10:50:00",
+    "latency_ms": 59.01,
+    "notebook_prepare": {
+      "data_through": "2026-08-16",
+      "dest": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_weekly_train_runs\\train_patched_2026-08-10.ipynb",
+      "missing_assigns": [],
+      "oot_monday": "2026-08-10",
+      "replaced": {
+        "DATA_THROUGH": true,
+        "MAX_WEEKS": true,
+        "OOT_FIRST_MONDAY": true,
+        "SKIP_EXISTING": true
+      }
+    },
+    "notebook_result": {
+      "executed": false,
+      "skipped": true
+    },
+    "ok": true,
+    "oot_monday": "2026-08-10",
+    "path_model_dir": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m",
+    "started_at": "2026-12-05T10:50:00",
+    "status": "dry_run_ok",
+    "thr": {
+      "formula": "clip(0.72+0.7*(raw-0.72), floor=0.75, hi=0.9)",
+      "in_parquet": true,
+      "note": "thr_raw is fit on prior 60d candidate trades (grid max sum_ret), then shrink/floor with a=0.7. If week missing from parquet, API uses thr_floor until thr artifacts refresh.",
+      "oot_monday": "2026-08-10",
+      "parquet": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet",
+      "thr_applied": 0.75
+    },
+    "thr_reload": {
+      "n_weeks": 232,
+      "ok": true,
+      "path": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet",
+      "tail": [
+        [
+          "2026-10-05",
+          0.75
+        ],
+        [
+          "2026-10-12",
+          0.75
+        ],
+        [
+          "2026-10-19",
+          0.75
+        ],
+        [
+          "2026-10-26",
+          0.75
+        ],
+        [
+          "2026-11-02",
+          0.75
+        ]
+      ]
+    }
+  }
+}

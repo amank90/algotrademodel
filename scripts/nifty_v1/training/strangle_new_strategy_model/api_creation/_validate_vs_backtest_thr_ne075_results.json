@@ -1,0 +1,685 @@
+{
+  "n": 8,
+  "n_pass": 8,
+  "n_fail": 0,
+  "results": [
+    {
+      "trade_id": 6768,
+      "TradeDate": "2023-11-22",
+      "oot_monday": "2023-11-20",
+      "bt_entry": "2023-11-22 10:30:00",
+      "bt_exit": "2023-11-22 13:30:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 1,
+      "bt_p120": 0.7697495401339962,
+      "bt_thr_entry": 0.755,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.755,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2023-11-22 13:30:00",
+        "latch_p_path": 0.1501897556698389,
+        "latch_pred": "2023-11-22 12:30:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2023-11-22 12:30:00",
+          "exit": "2023-11-22 13:30:00",
+          "p_path": 0.1501897556698389,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.7697495401339962,
+        "thr_applied": 0.755
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2023-11-22 12:30:00",
+          "p_path": 0.1501897556698389,
+          "path_action": "latch_exit",
+          "source": "scored_book",
+          "scored_p_path": 0.1501897556698389
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2023-11-22 12:30:00",
+        "p_path": 0.1501897556698389,
+        "path_action": "latch_exit",
+        "source": "scored_book",
+        "scored_p_path": 0.1501897556698389
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.1501897556698389,
+        "datetime": "2023-11-22 13:30:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 6390,
+      "TradeDate": "2023-10-16",
+      "oot_monday": "2023-10-16",
+      "bt_entry": "2023-10-16 09:45:00",
+      "bt_exit": "2023-10-16 12:45:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 1,
+      "bt_p120": 0.7924886946900271,
+      "bt_thr_entry": 0.762,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.762,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2023-10-16 12:45:00",
+        "latch_p_path": 0.1993971863967147,
+        "latch_pred": "2023-10-16 11:45:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2023-10-16 11:45:00",
+          "exit": "2023-10-16 12:45:00",
+          "p_path": 0.1993971863967147,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.7924886946900271,
+        "thr_applied": 0.762
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2023-10-16 11:45:00",
+          "p_path": 0.1993971863967147,
+          "path_action": "latch_exit",
+          "source": "scored_book",
+          "scored_p_path": 0.1993971863967147
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2023-10-16 11:45:00",
+        "p_path": 0.1993971863967147,
+        "path_action": "latch_exit",
+        "source": "scored_book",
+        "scored_p_path": 0.1993971863967147
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.1993971863967147,
+        "datetime": "2023-10-16 12:45:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 7890,
+      "TradeDate": "2024-04-04",
+      "oot_monday": "2024-04-01",
+      "bt_entry": "2024-04-04 09:45:00",
+      "bt_exit": "2024-04-04 12:45:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 1,
+      "bt_p120": 0.7987076807814679,
+      "bt_thr_entry": 0.769,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.769,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2024-04-04 12:45:00",
+        "latch_p_path": 0.4211458890161374,
+        "latch_pred": "2024-04-04 11:45:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2024-04-04 11:45:00",
+          "exit": "2024-04-04 12:45:00",
+          "p_path": 0.4211458890161374,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.7987076807814679,
+        "thr_applied": 0.769
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2024-04-04 11:45:00",
+          "p_path": 0.4211458890161374,
+          "path_action": "latch_exit",
+          "source": "scored_book",
+          "scored_p_path": 0.4211458890161374
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2024-04-04 11:45:00",
+        "p_path": 0.4211458890161374,
+        "path_action": "latch_exit",
+        "source": "scored_book",
+        "scored_p_path": 0.4211458890161374
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.4211458890161374,
+        "datetime": "2024-04-04 12:45:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 7741,
+      "TradeDate": "2024-03-14",
+      "oot_monday": "2024-03-11",
+      "bt_entry": "2024-03-14 10:00:00",
+      "bt_exit": "2024-03-14 15:15:00",
+      "bt_exit_reason": "hold_to_last_path",
+      "bt_wing_k": 2,
+      "bt_p120": 0.7969862220486598,
+      "bt_thr_entry": 0.776,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.776,
+      "path_from_scored_book": {
+        "expected_exit_reason": "hold_to_last_path",
+        "expected_exit_datetime": "2024-03-14 15:15:00",
+        "latch_p_path": null,
+        "latch_pred": null
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2024-03-14 12:00:00",
+          "exit": "2024-03-14 13:00:00",
+          "p_path": 0.5142171636063393,
+          "below": false
+        },
+        {
+          "horizon_min": 240,
+          "pred": "2024-03-14 13:00:00",
+          "exit": "2024-03-14 14:00:00",
+          "p_path": 0.5601929954611745,
+          "below": false
+        },
+        {
+          "horizon_min": 300,
+          "pred": "2024-03-14 14:00:00",
+          "exit": "2024-03-14 15:00:00",
+          "p_path": 0.9550843225696861,
+          "below": false
+        },
+        {
+          "horizon_min": 360,
+          "pred": "2024-03-14 14:15:00",
+          "exit": "2024-03-14 15:15:00",
+          "p_path": 0.9509324254774258,
+          "below": false
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 2,
+        "p120": 0.7969862220486598,
+        "thr_applied": 0.776
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2024-03-14 12:00:00",
+          "p_path": 0.5142171636063393,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.5142171636063393
+        },
+        {
+          "http": 200,
+          "datetime": "2024-03-14 13:00:00",
+          "p_path": 0.5601929954611745,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.5601929954611745
+        },
+        {
+          "http": 200,
+          "datetime": "2024-03-14 14:00:00",
+          "p_path": 0.9550843225696861,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.9550843225696861
+        },
+        {
+          "http": 200,
+          "datetime": "2024-03-14 14:15:00",
+          "p_path": 0.9509324254774258,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.9509324254774258
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2024-03-14 12:00:00",
+        "p_path": 0.5142171636063393,
+        "path_action": "hold",
+        "source": "scored_book",
+        "scored_p_path": 0.5142171636063393
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "hold_to_last_path",
+        "p_path": 0.9509324254774258,
+        "datetime": "2024-03-14 15:15:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 2657,
+      "TradeDate": "2022-09-26",
+      "oot_monday": "2022-09-26",
+      "bt_entry": "2022-09-26 10:00:00",
+      "bt_exit": "2022-09-26 13:00:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 3,
+      "bt_p120": 0.7937991817232685,
+      "bt_thr_entry": 0.783,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.783,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2022-09-26 13:00:00",
+        "latch_p_path": 0.30892492650626835,
+        "latch_pred": "2022-09-26 12:00:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2022-09-26 12:00:00",
+          "exit": "2022-09-26 13:00:00",
+          "p_path": 0.30892492650626835,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 3,
+        "p120": 0.7937991817232685,
+        "thr_applied": 0.783
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2022-09-26 12:00:00",
+          "p_path": 0.30892492650626835,
+          "path_action": "latch_exit",
+          "source": "scored_book",
+          "scored_p_path": 0.30892492650626835
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2022-09-26 12:00:00",
+        "p_path": 0.30892492650626835,
+        "path_action": "latch_exit",
+        "source": "scored_book",
+        "scored_p_path": 0.30892492650626835
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.30892492650626835,
+        "datetime": "2022-09-26 13:00:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 1666,
+      "TradeDate": "2022-06-15",
+      "oot_monday": "2022-06-13",
+      "bt_entry": "2022-06-15 09:45:00",
+      "bt_exit": "2022-06-15 13:45:00",
+      "bt_exit_reason": "path_exit",
+      "bt_wing_k": 3,
+      "bt_p120": 0.8630916489167897,
+      "bt_thr_entry": 0.7899999999999999,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.7899999999999999,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2022-06-15 13:45:00",
+        "latch_p_path": 0.3500355948423539,
+        "latch_pred": "2022-06-15 12:45:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2022-06-15 11:45:00",
+          "exit": "2022-06-15 12:45:00",
+          "p_path": 0.8478433834845854,
+          "below": false
+        },
+        {
+          "horizon_min": 240,
+          "pred": "2022-06-15 12:45:00",
+          "exit": "2022-06-15 13:45:00",
+          "p_path": 0.3500355948423539,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 3,
+        "p120": 0.8630916489167897,
+        "thr_applied": 0.7899999999999999
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2022-06-15 11:45:00",
+          "p_path": 0.8478433834845854,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.8478433834845854
+        },
+        {
+          "http": 200,
+          "datetime": "2022-06-15 12:45:00",
+          "p_path": 0.3500355948423539,
+          "path_action": "latch_exit",
+          "source": "scored_book",
+          "scored_p_path": 0.3500355948423539
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2022-06-15 11:45:00",
+        "p_path": 0.8478433834845854,
+        "path_action": "hold",
+        "source": "scored_book",
+        "scored_p_path": 0.8478433834845854
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "path_exit",
+        "p_path": 0.3500355948423539,
+        "datetime": "2022-06-15 13:45:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 619,
+      "TradeDate": "2022-03-03",
+      "oot_monday": "2022-02-28",
+      "bt_entry": "2022-03-03 10:30:00",
+      "bt_exit": "2022-03-03 15:15:00",
+      "bt_exit_reason": "hold_to_last_path",
+      "bt_wing_k": 1,
+      "bt_p120": 0.8145930242839813,
+      "bt_thr_entry": 0.8109999999999999,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": true,
+        "path_exit_time_match": true,
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "path_p_path_match": true,
+        "final_exit_reason_match": true
+      },
+      "api_thr_applied": 0.8109999999999999,
+      "path_from_scored_book": {
+        "expected_exit_reason": "hold_to_last_path",
+        "expected_exit_datetime": "2022-03-03 15:15:00",
+        "latch_p_path": null,
+        "latch_pred": null
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2022-03-03 12:30:00",
+          "exit": "2022-03-03 13:30:00",
+          "p_path": 0.9293536825080964,
+          "below": false
+        },
+        {
+          "horizon_min": 240,
+          "pred": "2022-03-03 13:30:00",
+          "exit": "2022-03-03 14:30:00",
+          "p_path": 0.8681908997818969,
+          "below": false
+        },
+        {
+          "horizon_min": 300,
+          "pred": "2022-03-03 14:15:00",
+          "exit": "2022-03-03 15:15:00",
+          "p_path": 0.9103569278826001,
+          "below": false
+        },
+        {
+          "horizon_min": 360,
+          "pred": "2022-03-03 14:15:00",
+          "exit": "2022-03-03 15:15:00",
+          "p_path": 0.9103569278826001,
+          "below": false
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 1,
+        "p120": 0.8145930242839813,
+        "thr_applied": 0.8109999999999999
+      },
+      "api_path_steps": [
+        {
+          "http": 200,
+          "datetime": "2022-03-03 12:30:00",
+          "p_path": 0.9293536825080964,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.9293536825080964
+        },
+        {
+          "http": 200,
+          "datetime": "2022-03-03 13:30:00",
+          "p_path": 0.8681908997818969,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.8681908997818969
+        },
+        {
+          "http": 200,
+          "datetime": "2022-03-03 14:15:00",
+          "p_path": 0.9103569278826001,
+          "path_action": "hold",
+          "source": "scored_book",
+          "scored_p_path": 0.9103569278826001
+        }
+      ],
+      "api_first_path": {
+        "http": 200,
+        "datetime": "2022-03-03 12:30:00",
+        "p_path": 0.9293536825080964,
+        "path_action": "hold",
+        "source": "scored_book",
+        "scored_p_path": 0.9293536825080964
+      },
+      "api_final_exit": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "hold_to_last_path",
+        "p_path": 0.9103569278826001,
+        "datetime": "2022-03-03 15:15:00"
+      },
+      "all_bool_pass": true
+    },
+    {
+      "trade_id": 1686,
+      "TradeDate": "2022-06-16",
+      "oot_monday": "2022-06-13",
+      "bt_entry": "2022-06-16 11:00:00",
+      "bt_exit": "2022-06-16 13:05:00",
+      "bt_exit_reason": "stop_loss_5m",
+      "bt_wing_k": 2,
+      "bt_p120": 0.7996674463177069,
+      "bt_thr_entry": 0.7899999999999999,
+      "checks": {
+        "thr_match": true,
+        "path_reason_match": null,
+        "path_exit_time_match": null,
+        "sl_note": "BT exited stop_loss_5m; path soft-exit expectation is informational only",
+        "load_thr_match": true,
+        "enter_action": true,
+        "enter_wing_match": true,
+        "enter_p120_match": true,
+        "enter_thr_match": true,
+        "sl_api_fires": true
+      },
+      "api_thr_applied": 0.7899999999999999,
+      "path_from_scored_book": {
+        "expected_exit_reason": "path_exit",
+        "expected_exit_datetime": "2022-06-16 14:00:00",
+        "latch_p_path": 0.2461259238100309,
+        "latch_pred": "2022-06-16 13:00:00"
+      },
+      "path_schedule": [
+        {
+          "horizon_min": 180,
+          "pred": "2022-06-16 13:00:00",
+          "exit": "2022-06-16 14:00:00",
+          "p_path": 0.2461259238100309,
+          "below": true
+        }
+      ],
+      "api_load_ok": true,
+      "api_prepare_ok": true,
+      "api_enter": {
+        "http": 200,
+        "action": "enter",
+        "reason": "enter",
+        "wing_k": 2,
+        "p120": 0.7996674463177069,
+        "thr_applied": 0.7899999999999999
+      },
+      "api_sl_probe": {
+        "http": 200,
+        "action": "exit",
+        "exit_reason": "stop_loss_5m",
+        "premium_return_pct": -4.122444444444445
+      },
+      "all_bool_pass": true
+    }
+  ]
+}

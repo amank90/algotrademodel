@@ -1,0 +1,132 @@
+{
+  "_note": "Order: load -> reset -> enter_wings_1_4. Paste entry_details from enter response into exit bodies that omit it. path_exit can omit entry_details if session still has open_trade.",
+  "1_load": {
+    "model_upload": true,
+    "prediction_data_mode": "historical",
+    "week": "2026-08-10"
+  },
+  "2_reset": {
+    "trade_date": "2026-08-12",
+    "expiry": "2026-08-25",
+    "reset_entries": true
+  },
+  "3_enter_wings_1_4": {
+    "mode": "entry",
+    "datetime": "2026-08-12 10:00:00",
+    "expiry": "2026-08-25",
+    "spot_close": 24000.0,
+    "vix_close": 12.0,
+    "candidates": [
+      {
+        "wing_k": 4,
+        "pe_strike": 23800.0,
+        "ce_strike": 24200.0,
+        "pe_close": 55.0,
+        "ce_close": 55.0,
+        "spot_close": 24000.0,
+        "p120": 0.99,
+        "broke_sess_high": 0,
+        "broke_sess_low": 0,
+        "broke_roll15_high": 0,
+        "broke_roll15_low": 0,
+        "mins_below_support_15": 0.0,
+        "mins_above_resist_15": 0.0,
+        "expiry": "2026-08-25"
+      },
+      {
+        "wing_k": 3,
+        "pe_strike": 23850.0,
+        "ce_strike": 24150.0,
+        "pe_close": 70.0,
+        "ce_close": 70.0,
+        "spot_close": 24000.0,
+        "p120": 0.97,
+        "broke_sess_high": 0,
+        "broke_sess_low": 0,
+        "broke_roll15_high": 0,
+        "broke_roll15_low": 0,
+        "mins_below_support_15": 0.0,
+        "mins_above_resist_15": 0.0,
+        "expiry": "2026-08-25"
+      },
+      {
+        "wing_k": 2,
+        "pe_strike": 23900.0,
+        "ce_strike": 24100.0,
+        "pe_close": 85.0,
+        "ce_close": 85.0,
+        "spot_close": 24000.0,
+        "p120": 0.96,
+        "broke_sess_high": 0,
+        "broke_sess_low": 0,
+        "broke_roll15_high": 0,
+        "broke_roll15_low": 0,
+        "mins_below_support_15": 0.0,
+        "mins_above_resist_15": 0.0,
+        "expiry": "2026-08-25"
+      },
+      {
+        "wing_k": 1,
+        "pe_strike": 23950.0,
+        "ce_strike": 24050.0,
+        "pe_close": 100.0,
+        "ce_close": 100.0,
+        "spot_close": 24000.0,
+        "p120": 0.9,
+        "broke_sess_high": 0,
+        "broke_sess_low": 0,
+        "broke_roll15_high": 0,
+        "broke_roll15_low": 0,
+        "mins_below_support_15": 0.0,
+        "mins_above_resist_15": 0.0,
+        "expiry": "2026-08-25"
+      }
+    ]
+  },
+  "4_hold_before_path": {
+    "mode": "exit",
+    "datetime": "2026-08-12 10:30:00",
+    "expiry": "2026-08-25",
+    "pe_close": 100.0,
+    "ce_close": 100.0
+  },
+  "5_path_latch_p03": {
+    "mode": "exit",
+    "datetime": "2026-08-12 12:00:00",
+    "expiry": "2026-08-25",
+    "pe_close": 100.0,
+    "ce_close": 100.0,
+    "p_path": 0.3
+  },
+  "6_path_exit_1300": {
+    "mode": "exit",
+    "datetime": "2026-08-12 13:00:00",
+    "expiry": "2026-08-25",
+    "pe_close": 100.0,
+    "ce_close": 100.0,
+    "p_path": 0.3
+  },
+  "7_path_hold_p06": {
+    "mode": "exit",
+    "datetime": "2026-08-12 12:00:00",
+    "expiry": "2026-08-25",
+    "pe_close": 100.0,
+    "ce_close": 100.0,
+    "p_path": 0.6
+  },
+  "8_sl_5m": {
+    "mode": "exit",
+    "datetime": "2026-08-12 10:10:00",
+    "expiry": "2026-08-25",
+    "spot_close": 24000.0,
+    "pe_close": 170.0,
+    "ce_close": 170.0
+  },
+  "9_exit_off_5m_expect_400": {
+    "mode": "exit",
+    "datetime": "2026-08-12 10:07:00",
+    "expiry": "2026-08-25",
+    "pe_close": 100.0,
+    "ce_close": 100.0
+  }
+}
