@@ -1,0 +1,164 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "id": "notebook_exists",
+      "ok": true,
+      "path": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\algotrademodel\\scripts\\nifty_v1\\training\\directional_one_leg_strangle_eod_pnl\\test_buy_next\\pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb"
+    },
+    {
+      "id": "pipeline_model_dir_exists",
+      "ok": true,
+      "path": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling_test_aug24_nov2026",
+      "n_weeks": 11,
+      "weeks_tail": [
+        "2026-10-05",
+        "2026-10-12",
+        "2026-10-19",
+        "2026-10-26",
+        "2026-11-02"
+      ]
+    },
+    {
+      "id": "weekly_group_matches_dir",
+      "ok": true,
+      "WEEKLY_TRAIN_MODEL_GROUP": "one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling_test_aug24_nov2026"
+    },
+    {
+      "id": "serving_MODEL_DIR_vs_pipeline_output",
+      "ok": false,
+      "serving_MODEL_DIR": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling",
+      "pipeline_output": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling_test_aug24_nov2026",
+      "note": "API /models/load reads MODEL_DIR. Weekly pipeline writes WEEKLY_TRAIN_MODEL_GROUP. If these differ, trained weeks are not auto-served until MODEL_DIR points at pipeline output or models are promoted/copied."
+    },
+    {
+      "id": "week_layout",
+      "ok": true,
+      "sample_week": "2026-11-02",
+      "detail": [
+        {
+          "horizon": "10m",
+          "missing_files": [],
+          "n_feats": 69,
+          "missing_FEATURE_COLS": [],
+          "extra_count": 0
+        },
+        {
+          "horizon": "15m",
+          "missing_files": [],
+          "n_feats": 69,
+          "missing_FEATURE_COLS": [],
+          "extra_count": 0
+        },
+        {
+          "horizon": "20m",
+          "missing_files": [],
+          "n_feats": 69,
+          "missing_FEATURE_COLS": [],
+          "extra_count": 0
+        },
+        {
+          "horizon": "30m",
+          "missing_files": [],
+          "n_feats": 69,
+          "missing_FEATURE_COLS": [],
+          "extra_count": 0
+        }
+      ]
+    },
+    {
+      "id": "feature_cols_match_api",
+      "ok": true,
+      "sample_week": "2026-11-02"
+    },
+    {
+      "id": "notebook_papermill_parameters",
+      "ok": false,
+      "note": "Without a parameters-tagged cell, papermill -p flags will not override hardcoded OOT_FIRST_MONDAY / MODEL_GROUP / SKIP_EXISTING in the notebook."
+    },
+    {
+      "id": "overlap_week_summaries_identical",
+      "ok": false,
+      "week": "2026-08-24",
+      "note": "Same calendar week in pipeline test tree vs serving MODEL_DIR. Different OOT row counts / winrates mean different train windows or data cuts \u2014 expected until both trees are trained from the same job."
+    }
+  ],
+  "overlap_summary_compare": {
+    "week": "2026-08-24",
+    "horizons": [
+      {
+        "horizon": "10m",
+        "identical_summary": false,
+        "pipeline": {
+          "n_oot_rows": 26881,
+          "oot_winrate_at_chosen": 0.26657313223430373,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        },
+        "serving": {
+          "n_oot_rows": 11234,
+          "oot_winrate_at_chosen": 0.21877065432914738,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        }
+      },
+      {
+        "horizon": "15m",
+        "identical_summary": false,
+        "pipeline": {
+          "n_oot_rows": 26881,
+          "oot_winrate_at_chosen": 0.23156424581005586,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        },
+        "serving": {
+          "n_oot_rows": 11234,
+          "oot_winrate_at_chosen": 0.24568965517241378,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        }
+      },
+      {
+        "horizon": "20m",
+        "identical_summary": false,
+        "pipeline": {
+          "n_oot_rows": 26881,
+          "oot_winrate_at_chosen": 0.30695596681557114,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        },
+        "serving": {
+          "n_oot_rows": 11234,
+          "oot_winrate_at_chosen": 0.1935266351989211,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        }
+      },
+      {
+        "horizon": "30m",
+        "identical_summary": false,
+        "pipeline": {
+          "n_oot_rows": 26881,
+          "oot_winrate_at_chosen": 0.441432720232333,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        },
+        "serving": {
+          "n_oot_rows": 11234,
+          "oot_winrate_at_chosen": 0.6674418604651163,
+          "chosen_threshold": null,
+          "n_train_rows": null,
+          "oot_trades_at_chosen": null
+        }
+      }
+    ]
+  },
+  "recommendation": "Pipeline artifacts under WEEKLY_TRAIN_MODEL_GROUP are loadable by layout/features. Point MODEL_DIR at that group (or copy/promote new week folders into the serving tree) before /models/load can use newly trained weeks. Add a papermill parameters tag to the notebook so OOT_FIRST_MONDAY / MODEL_GROUP overrides apply."
+}

@@ -224,21 +224,45 @@ def list_years(repo: Path) -> list[int]:
     return sorted(years)
 
 
-def load_vix(repo: Path) -> pd.DataFrame:
-    candidates = [
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2021_2022.parquet",
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2023_present.parquet",
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2026_present.parquet",
+def _india_vix_dirs(repo: Path) -> list[Path]:
+    """Canonical + fetch-notebook locations (unique run files may land in either)."""
+    return [
+        repo / "data" / "raw_data" / "india_vix",
+        repo / "algotrademodel" / "data" / "raw_data" / "india_vix",
     ]
-    for stem in ("INDIA_VIX_1m_2021_2022", "INDIA_VIX_1m_2023_present", "INDIA_VIX_1m_2026_present"):
-        pq = repo / "data" / "raw_data" / "india_vix" / f"{stem}.parquet"
-        csv = repo / "data" / "raw_data" / "india_vix" / f"{stem}.csv"
-        if not pq.exists() and csv.exists():
-            candidates.append(csv)
-    frames: list[pd.DataFrame] = []
-    for fp in candidates:
-        if not fp.exists():
+
+
+def _discover_india_vix_files(repo: Path) -> list[Path]:
+    """All INDIA_VIX_1m_* snapshots: prefer parquet over csv per stem; newer mtime last."""
+    best: dict[str, Path] = {}
+    for d in _india_vix_dirs(repo):
+        if not d.is_dir():
             continue
+        for fp in sorted(d.glob("INDIA_VIX_1m_*.parquet")) + sorted(d.glob("INDIA_VIX_1m_*.csv")):
+            stem = fp.stem
+            prev = best.get(stem)
+            if prev is None:
+                best[stem] = fp
+                continue
+            prev_pq = prev.suffix.lower() == ".parquet"
+            cur_pq = fp.suffix.lower() == ".parquet"
+            if cur_pq and not prev_pq:
+                best[stem] = fp
+            elif cur_pq == prev_pq and fp.stat().st_mtime >= prev.stat().st_mtime:
+                best[stem] = fp
+    return sorted(best.values(), key=lambda p: p.stat().st_mtime)
+
+
+def load_vix(repo: Path) -> pd.DataFrame:
+    """Load India VIX 1m closes from canonical stems + any fetch run files.
+
+    Includes e.g. ``INDIA_VIX_1m_20260905_to_20261110_run…`` so recent months are
+    not left null when ``INDIA_VIX_1m_2026_present`` stops earlier.
+    """
+    candidates = _discover_india_vix_files(repo)
+    frames: list[pd.DataFrame] = []
+    used: list[str] = []
+    for fp in candidates:
         raw = pd.read_parquet(fp) if fp.suffix.lower() == ".parquet" else pd.read_csv(fp)
         cols = {c.lower(): c for c in raw.columns}
         dt_col = cols.get("datetime")
@@ -248,14 +272,21 @@ def load_vix(repo: Path) -> pd.DataFrame:
         tmp = raw[[dt_col, close_col]].copy()
         tmp.columns = ["Datetime", "vix_close"]
         tmp["Datetime"] = pd.to_datetime(tmp["Datetime"]).astype("datetime64[ns]")
+        tmp["vix_close"] = pd.to_numeric(tmp["vix_close"], errors="coerce")
         frames.append(tmp)
+        used.append(fp.name)
     if not frames:
-        raise FileNotFoundError("India VIX not found")
+        raise FileNotFoundError(
+            "India VIX not found under data/raw_data/india_vix "
+            "(expected INDIA_VIX_1m_*.parquet/csv, including fetch run files)"
+        )
     vix = (
         pd.concat(frames, ignore_index=True)
+        .dropna(subset=["Datetime", "vix_close"])
         .sort_values("Datetime")
         .drop_duplicates("Datetime", keep="last")
     )
+    print(f"VIX files ({len(used)}): {', '.join(used)}")
     print(f"VIX rows={len(vix):,} {vix['Datetime'].min()} -> {vix['Datetime'].max()}")
     return vix
 

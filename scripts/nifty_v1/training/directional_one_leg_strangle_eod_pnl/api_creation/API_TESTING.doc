@@ -1,0 +1,3908 @@
+<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head><meta charset='utf-8'>
+<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
+<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;}h1{font-size:18pt;}h2{font-size:14pt;}h3{font-size:12pt;}pre{font-family:Consolas,monospace;font-size:8pt;background:#f3f3f3;padding:8px;white-space:pre-wrap;word-wrap:break-word;}table{border-collapse:collapse;width:100%;margin:8px 0;}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top;}code{font-family:Consolas,monospace;}</style></head><body>
+<h1>API testing guide - AND-gate live Flask (<code>:8088</code>)</h1>
+<p>&nbsp;</p>
+<p>Verified against strategy lock</p>
+<p><code>backtest_andgate_..._tuned_dsp005_tp6_rev005_max2_cd15</code></p>
+<p>(<b>max 2 entries/day | 15m re-entry cooldown | TP +6% | hold 15m | rev 0.05%</b>).</p>
+<p>&nbsp;</p>
+<p>Base URL: <code>http://127.0.0.1:8088</code></p>
+<p>All <code>/decide</code> bodies below are <b>full JSON</b> (22 wings where required). Matching fixtures also live next to this file as <code>_postman_*.json</code>.</p>
+<p>Each step shows <b>Input</b> then the captured live <b>Output</b> immediately below (from <code>_api_scenario_outputs.json</code>).</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>0) Start server</h2>
+<p>&nbsp;</p>
+<pre>cd api_creation
+python app.py</pre>
+<p>&nbsp;</p>
+<p>Use <b>Postman</b> <code>POST</code> + <code>Content-Type: application/json</code>.</p>
+<p>&nbsp;</p>
+<p><b>Do not</b> re-call <code>/session/prepare</code> mid-scenario unless you want a clean day - same-day prepare keeps <code>entries_today</code> unless <code>reset_entries: true</code> or <code>/session/reset</code>.</p>
+<p>&nbsp;</p>
+<p>Prefer pasting <code>entry_details</code> from each <b>enter</b> response into the next <b>exit</b> body.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Prediction data mode (<code>POST /models/load</code>)</h2>
+<p>&nbsp;</p>
+<p>Set on <b>model load</b> (not a separate endpoint). Default from <code>config.PREDICTION_DATA_MODE</code> is <code>historical</code>.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>prediction_data_mode</th>
+<th>When to use</th>
+<th>Prepare source</th>
+<th>/decide features</th>
+</tr>
+<tr>
+<td>&quot;historical&quot;</td>
+<td>These Postman / backtest scenarios</td>
+<td>Canonical raw (NIFTY_SPOT, VIX, options)</td>
+<td>On-the-fly or use_joined_features: true</td>
+</tr>
+<tr>
+<td>&quot;live_hybrid&quot;</td>
+<td>Production same-day scoring</td>
+<td>Priors = historical; same-day morning/intraday = live day parquet from /feed/minute</td>
+<td>On-the-fly only (joined cache blocked)</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Historical testing (this guide):</b></p>
+<p>&nbsp;</p>
+<pre>POST /models/load</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;model_upload&quot;: true,
+  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
+  &quot;week&quot;: &quot;2026-08-10&quot;
+}</pre>
+<p>&nbsp;</p>
+<p><b>Live same-day:</b></p>
+<p>&nbsp;</p>
+<pre>POST /models/load</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;model_upload&quot;: true,
+  &quot;prediction_data_mode&quot;: &quot;live_hybrid&quot;,
+  &quot;week&quot;: &quot;2026-08-10&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Then: <code>/session/prepare</code> → <code>/feed/minute</code> every minute → <code>/decide</code> (no <code>use_joined_features</code>).</p>
+<p>Status: <code>GET /health</code>, <code>GET /data/source</code>, and the <code>/models/load</code> response field <code>prediction_data_mode</code>.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Minute store (<code>POST /feed/minute</code>)</h2>
+<p>&nbsp;</p>
+<p>Call <b>every minute</b> to archive live market data (no model / no decide).</p>
+<p>&nbsp;</p>
+<h3>Where it is stored</h3>
+<p>&nbsp;</p>
+<p>1. <b>On disk (persistent):</b></p>
+<p><code>data/live_feed/v1/nifty/one_leg_andgate_minute/{trade_date}.jsonl</code></p>
+<p>Example: <code>.../one_leg_andgate_minute/2026-08-19.jsonl</code></p>
+<p>One JSON object per line (append). Config: <code>MINUTE_FEED_DIR</code> in <code>config.py</code>.</p>
+<p>2. <b>In RAM:</b> <code>MINUTE_STORE.by_ts</code> for the active trade date (for <code>GET /feed/minute</code> / <code>/feed/status</code>).</p>
+<p>3. <b>Also mirrored</b> into <code>DayCache</code>. If <code>/session/prepare</code> was done for that day, optionally updates <code>STATE</code> rings (<code>update_session</code>, default true).</p>
+<p>&nbsp;</p>
+<h3>Input example (<code>POST /feed/minute</code>)</h3>
+<p>&nbsp;</p>
+<p>Full 22-wing body: <code>_postman_feed_minute.json</code>.</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;datetime&quot;: &quot;2026-08-19 10:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;spot_close&quot;: 24096.3,
+  &quot;spot_high&quot;: 24096.3,
+  &quot;spot_low&quot;: 24096.3,
+  &quot;vix_close&quot;: 11.49,
+  &quot;update_session&quot;: true,
+  &quot;wings&quot;: [ &quot;/* CE/PE wing_k 0..10 with oi+volume — see _postman_feed_minute.json */&quot; ]
+}</pre>
+<p>&nbsp;</p>
+<h3>Output example (live)</h3>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;stored&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-19 10:05:00&quot;,
+  &quot;trade_date&quot;: &quot;2026-08-19&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;n_wings&quot;: 22,
+  &quot;path&quot;: &quot;.../data/live_feed/v1/nifty/one_leg_andgate_minute/2026-08-19.jsonl&quot;,
+  &quot;n_minutes_in_memory&quot;: 1,
+  &quot;session_note&quot;: &quot;session_not_prepared_skip_STATE&quot;,
+  &quot;feed&quot;: {
+    &quot;trade_date&quot;: &quot;2026-08-19&quot;,
+    &quot;n_minutes_in_memory&quot;: 1,
+    &quot;store_dir&quot;: &quot;.../data/live_feed/v1/nifty/one_leg_andgate_minute&quot;,
+    &quot;day_file&quot;: &quot;.../2026-08-19.jsonl&quot;
+  }
+}</pre>
+<p>&nbsp;</p>
+<h3>Read back</h3>
+<p>&nbsp;</p>
+<pre>GET /feed/status
+GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
+<p>&nbsp;</p>
+<p><code>GET /feed/minute</code> returns the full stored minute (including <code>wings[]</code>) from the <b>in-memory</b> index for the active day.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Scenario A - two entries OK, third blocked (<code>max_entries_reached</code>)</h2>
+<p>&nbsp;</p>
+<p><b>Week / day:</b> model <code>2026-08-10</code>, trade <code>2026-08-12</code>, expiry <code>2026-08-25</code>.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Step</th>
+<th>Call</th>
+<th>Expected</th>
+</tr>
+<tr>
+<td>A0</td>
+<td>load + reset</td>
+<td>ok</td>
+</tr>
+<tr>
+<td>A1</td>
+<td>enter 11:05</td>
+<td>action=enter, PE6 @ ~74.1, entries_today=1</td>
+</tr>
+<tr>
+<td>A2</td>
+<td>exit 11:21</td>
+<td>action=exit, entries_today=1</td>
+</tr>
+<tr>
+<td>A3</td>
+<td>enter 13:43</td>
+<td>action=enter, PE8 @ ~53.8, entries_today=2</td>
+</tr>
+<tr>
+<td>A4</td>
+<td>exit 13:59</td>
+<td>action=exit, entries_today=2</td>
+</tr>
+<tr>
+<td>A5</td>
+<td>enter 14:00</td>
+<td>action=no_entry, reason=max_entries_reached, entries_remaining=0</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h3>A0 - setup</h3>
+<p>&nbsp;</p>
+<pre>POST /models/load</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;model_upload&quot;: true,
+  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
+  &quot;week&quot;: &quot;2026-08-10&quot;
+}</pre>
+<p>&nbsp;</p>
+<pre>POST /session/reset</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;trade_date&quot;: &quot;2026-08-12&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;
+}</pre>
+<p>&nbsp;</p>
+<h3>A1 - entry #1 (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 11:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24296.75,
+  &quot;spot_high&quot;: 24300.75,
+  &quot;spot_low&quot;: 24293.35,
+  &quot;vix_close&quot;: 11.99,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 255.6,
+      &quot;iv&quot;: 0.11465271208873792,
+      &quot;abs_delta&quot;: 0.5676755992671482,
+      &quot;vega&quot;: 1815.0043449291543,
+      &quot;gamma&quot;: 0.0007429149223846478,
+      &quot;oi&quot;: 1181830.0,
+      &quot;volume&quot;: 21905.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 225.6,
+      &quot;iv&quot;: 0.11297675785382691,
+      &quot;abs_delta&quot;: 0.5306500616134439,
+      &quot;vega&quot;: 1836.127917713211,
+      &quot;gamma&quot;: 0.0007627102302540105,
+      &quot;oi&quot;: 211120.0,
+      &quot;volume&quot;: 8645.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 198.0,
+      &quot;iv&quot;: 0.11159817791854039,
+      &quot;abs_delta&quot;: 0.4923579603476314,
+      &quot;vega&quot;: 1841.22771254778,
+      &quot;gamma&quot;: 0.0007742766174953819,
+      &quot;oi&quot;: 1619345.0,
+      &quot;volume&quot;: 32175.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 173.8,
+      &quot;iv&quot;: 0.11102468185438646,
+      &quot;abs_delta&quot;: 0.4536625239603991,
+      &quot;vega&quot;: 1829.1292932932943,
+      &quot;gamma&quot;: 0.0007731621992088347,
+      &quot;oi&quot;: 290355.0,
+      &quot;volume&quot;: 11570.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 151.65,
+      &quot;iv&quot;: 0.11051731619590953,
+      &quot;abs_delta&quot;: 0.41514144814718024,
+      &quot;vega&quot;: 1799.7459690393566,
+      &quot;gamma&quot;: 0.0007642344743668849,
+      &quot;oi&quot;: 6852625.0,
+      &quot;volume&quot;: 67600.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 130.05,
+      &quot;iv&quot;: 0.10923081452638286,
+      &quot;abs_delta&quot;: 0.3762484326589274,
+      &quot;vega&quot;: 1752.237700576846,
+      &quot;gamma&quot;: 0.0007528242379010807,
+      &quot;oi&quot;: 442780.0,
+      &quot;volume&quot;: 11765.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 111.7,
+      &quot;iv&quot;: 0.10869422211888256,
+      &quot;abs_delta&quot;: 0.3388764067829384,
+      &quot;vega&quot;: 1689.2469496454912,
+      &quot;gamma&quot;: 0.0007293440253676371,
+      &quot;oi&quot;: 2908685.0,
+      &quot;volume&quot;: 17420.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 94.95,
+      &quot;iv&quot;: 0.10800111448371548,
+      &quot;abs_delta&quot;: 0.30247855801561957,
+      &quot;vega&quot;: 1610.9500736279438,
+      &quot;gamma&quot;: 0.0007000024967602826,
+      &quot;oi&quot;: 724165.0,
+      &quot;volume&quot;: 8385.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 80.15,
+      &quot;iv&quot;: 0.10739686740727103,
+      &quot;abs_delta&quot;: 0.2677538156120406,
+      &quot;vega&quot;: 1519.9102125828763,
+      &quot;gamma&quot;: 0.0006641590033806314,
+      &quot;oi&quot;: 1978535.0,
+      &quot;volume&quot;: 22880.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 67.25,
+      &quot;iv&quot;: 0.10691924753645306,
+      &quot;abs_delta&quot;: 0.23513765124832026,
+      &quot;vega&quot;: 1418.9988097785854,
+      &quot;gamma&quot;: 0.0006228333837443471,
+      &quot;oi&quot;: 342160.0,
+      &quot;volume&quot;: 12220.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 56.15,
+      &quot;iv&quot;: 0.10659524966208812,
+      &quot;abs_delta&quot;: 0.20498673838399967,
+      &quot;vega&quot;: 1311.5075325865755,
+      &quot;gamma&quot;: 0.0005774025310424883,
+      &quot;oi&quot;: 2845375.0,
+      &quot;volume&quot;: 30615.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 165.3,
+      &quot;iv&quot;: 0.11134840606287863,
+      &quot;abs_delta&quot;: 0.4305866376149058,
+      &quot;vega&quot;: 1813.6192349232247,
+      &quot;gamma&quot;: 0.0007643774277447149,
+      &quot;oi&quot;: 2160275.0,
+      &quot;volume&quot;: 38350.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 146.15,
+      &quot;iv&quot;: 0.11234338976938965,
+      &quot;abs_delta&quot;: 0.39357175701478553,
+      &quot;vega&quot;: 1775.638724435722,
+      &quot;gamma&quot;: 0.00074174192857326,
+      &quot;oi&quot;: 311675.0,
+      &quot;volume&quot;: 5200.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 128.35,
+      &quot;iv&quot;: 0.11309496062508753,
+      &quot;abs_delta&quot;: 0.3577692933533563,
+      &quot;vega&quot;: 1723.2503932826417,
+      &quot;gamma&quot;: 0.0007150738192638968,
+      &quot;oi&quot;: 2729155.0,
+      &quot;volume&quot;: 35490.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 112.0,
+      &quot;iv&quot;: 0.11368883030920435,
+      &quot;abs_delta&quot;: 0.32333589085941283,
+      &quot;vega&quot;: 1657.905514380628,
+      &quot;gamma&quot;: 0.0006843648933059907,
+      &quot;oi&quot;: 265070.0,
+      &quot;volume&quot;: 4095.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 98.5,
+      &quot;iv&quot;: 0.11504345941557922,
+      &quot;abs_delta&quot;: 0.29182135684875066,
+      &quot;vega&quot;: 1584.7470702813057,
+      &quot;gamma&quot;: 0.0006464631439212702,
+      &quot;oi&quot;: 2345200.0,
+      &quot;volume&quot;: 30680.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 86.1,
+      &quot;iv&quot;: 0.11618094075274565,
+      &quot;abs_delta&quot;: 0.26205916672218454,
+      &quot;vega&quot;: 1503.3939889987223,
+      &quot;gamma&quot;: 0.000607272571357139,
+      &quot;oi&quot;: 230230.0,
+      &quot;volume&quot;: 5915.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 74.1,
+      &quot;iv&quot;: 0.1166461853812118,
+      &quot;abs_delta&quot;: 0.23316403345529357,
+      &quot;vega&quot;: 1412.3914839068025,
+      &quot;gamma&quot;: 0.0005682380280536534,
+      &quot;oi&quot;: 8965125.0,
+      &quot;volume&quot;: 53040.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 65.05,
+      &quot;iv&quot;: 0.11830994413815106,
+      &quot;abs_delta&quot;: 0.20859163739733555,
+      &quot;vega&quot;: 1325.1132278704595,
+      &quot;gamma&quot;: 0.0005256267815372187,
+      &quot;oi&quot;: 233415.0,
+      &quot;volume&quot;: 4810.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 55.6,
+      &quot;iv&quot;: 0.11880475617715013,
+      &quot;abs_delta&quot;: 0.18389505128663286,
+      &quot;vega&quot;: 1227.5955112716915,
+      &quot;gamma&quot;: 0.0004849167765002625,
+      &quot;oi&quot;: 878670.0,
+      &quot;volume&quot;: 10530.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 47.85,
+      &quot;iv&quot;: 0.11978275551647583,
+      &quot;abs_delta&quot;: 0.16219497185962217,
+      &quot;vega&quot;: 1133.1868226020254,
+      &quot;gamma&quot;: 0.0004439693215538756,
+      &quot;oi&quot;: 394355.0,
+      &quot;volume&quot;: 5395.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 41.75,
+      &quot;iv&quot;: 0.12142262908403122,
+      &quot;abs_delta&quot;: 0.14378918001367913,
+      &quot;vega&quot;: 1046.1891065813033,
+      &quot;gamma&quot;: 0.000404348937823229,
+      &quot;oi&quot;: 2012595.0,
+      &quot;volume&quot;: 57200.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;enter&quot;,
+  &quot;d_spot_pct_0916&quot;: -0.4211151897907257,
+  &quot;entries_remaining&quot;: 1,
+  &quot;entries_today&quot;: 1,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 74.1,
+    &quot;entry_spot&quot;: 24296.75,
+    &quot;entry_ts&quot;: &quot;2026-08-12 11:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 24000.0,
+    &quot;wing_k&quot;: 6
+  },
+  &quot;entry_i&quot;: 1,
+  &quot;entry_premium&quot;: 74.1,
+  &quot;entry_spot&quot;: 24296.75,
+  &quot;entry_ts&quot;: &quot;2026-08-12 11:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;note&quot;: &quot;lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.&quot;,
+  &quot;pred&quot;: {
+    &quot;10m&quot;: 0.63099960457732,
+    &quot;15m&quot;: 0.6036873224542799,
+    &quot;20m&quot;: 0.614595792361673,
+    &quot;30m&quot;: 0.7449943538302136
+  },
+  &quot;rank_score&quot;: 0.6485692683058717,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;strike&quot;: 24000.0,
+  &quot;thr&quot;: {
+    &quot;10m&quot;: 0.6,
+    &quot;15m&quot;: 0.6,
+    &quot;20m&quot;: 0.6,
+    &quot;30m&quot;: 0.7
+  },
+  &quot;week&quot;: &quot;2026-08-10&quot;,
+  &quot;wing_k&quot;: 6
+}</pre>
+<p>&nbsp;</p>
+<h3>A2 - exit #1 (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;exit&quot;,
+  &quot;datetime&quot;: &quot;2026-08-12 11:21:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24307.25,
+  &quot;vix_close&quot;: 11.9,
+  &quot;entry_details&quot;: {
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;wing_k&quot;: 6,
+    &quot;strike&quot;: 24000.0,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;entry_ts&quot;: &quot;2026-08-12 11:05:00&quot;,
+    &quot;entry_premium&quot;: 74.1,
+    &quot;entry_spot&quot;: 24296.75,
+    &quot;entry_i&quot;: 1
+  },
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 70.85
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;exit&quot;,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 74.1,
+    &quot;entry_spot&quot;: 24296.75,
+    &quot;entry_ts&quot;: &quot;2026-08-12 11:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 24000.0,
+    &quot;wing_k&quot;: 6
+  },
+  &quot;entry_premium&quot;: 74.1,
+  &quot;exit_premium&quot;: 70.85,
+  &quot;exit_reason&quot;: &quot;hold_15m&quot;,
+  &quot;free_at&quot;: &quot;2026-08-12 11:36:00&quot;,
+  &quot;held_minutes&quot;: 16,
+  &quot;premium_return_pct&quot;: -5.3373483459893345,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;spot_return_pct&quot;: 0.04321565641496328,
+  &quot;strike&quot;: 24000.0,
+  &quot;wing_k&quot;: 6
+}</pre>
+<p>&nbsp;</p>
+<h3>A3 - entry #2 (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 13:43:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24289.0,
+  &quot;spot_high&quot;: 24290.85,
+  &quot;spot_low&quot;: 24286.05,
+  &quot;vix_close&quot;: 12.0,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 243.85,
+      &quot;iv&quot;: 0.11128362027225265,
+      &quot;abs_delta&quot;: 0.5631795847778766,
+      &quot;vega&quot;: 1810.2632965035048,
+      &quot;gamma&quot;: 0.0007703051914180399,
+      &quot;oi&quot;: 1573715.0,
+      &quot;volume&quot;: 7410.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 215.2,
+      &quot;iv&quot;: 0.11020678006532554,
+      &quot;abs_delta&quot;: 0.5246403251911955,
+      &quot;vega&quot;: 1829.8035819116574,
+      &quot;gamma&quot;: 0.0007862279596674241,
+      &quot;oi&quot;: 337155.0,
+      &quot;volume&quot;: 715.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 189.3,
+      &quot;iv&quot;: 0.1095772660154901,
+      &quot;abs_delta&quot;: 0.4852802769944634,
+      &quot;vega&quot;: 1832.0534906756454,
+      &quot;gamma&quot;: 0.0007917170787377237,
+      &quot;oi&quot;: 2049320.0,
+      &quot;volume&quot;: 19565.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 164.8,
+      &quot;iv&quot;: 0.10863492254866176,
+      &quot;abs_delta&quot;: 0.4455143140131051,
+      &quot;vega&quot;: 1816.176717619122,
+      &quot;gamma&quot;: 0.0007916641328541169,
+      &quot;oi&quot;: 309465.0,
+      &quot;volume&quot;: 1300.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 142.4,
+      &quot;iv&quot;: 0.10774954929138246,
+      &quot;abs_delta&quot;: 0.40574346350283197,
+      &quot;vega&quot;: 1781.8913793063034,
+      &quot;gamma&quot;: 0.0007831015595561145,
+      &quot;oi&quot;: 7174700.0,
+      &quot;volume&quot;: 23270.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 122.05,
+      &quot;iv&quot;: 0.10689391877847317,
+      &quot;abs_delta&quot;: 0.36640588300927757,
+      &quot;vega&quot;: 1729.5230838026828,
+      &quot;gamma&quot;: 0.000766170962529705,
+      &quot;oi&quot;: 489515.0,
+      &quot;volume&quot;: 715.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 103.9,
+      &quot;iv&quot;: 0.10617299869180853,
+      &quot;abs_delta&quot;: 0.32811351780084796,
+      &quot;vega&quot;: 1660.383930580215,
+      &quot;gamma&quot;: 0.0007405370000395938,
+      &quot;oi&quot;: 2978105.0,
+      &quot;volume&quot;: 3770.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 88.3,
+      &quot;iv&quot;: 0.105856250059979,
+      &quot;abs_delta&quot;: 0.29187932079433,
+      &quot;vega&quot;: 1577.7814579366711,
+      &quot;gamma&quot;: 0.0007058016465037006,
+      &quot;oi&quot;: 786110.0,
+      &quot;volume&quot;: 65.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 74.05,
+      &quot;iv&quot;: 0.10525754789849544,
+      &quot;abs_delta&quot;: 0.2569150603630199,
+      &quot;vega&quot;: 1481.4017204303993,
+      &quot;gamma&quot;: 0.0006664566728158438,
+      &quot;oi&quot;: 2165215.0,
+      &quot;volume&quot;: 3185.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 61.65,
+      &quot;iv&quot;: 0.10474622167631076,
+      &quot;abs_delta&quot;: 0.22416201107362405,
+      &quot;vega&quot;: 1375.3052034541315,
+      &quot;gamma&quot;: 0.0006217460632375052,
+      &quot;oi&quot;: 367835.0,
+      &quot;volume&quot;: 20995.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 51.55,
+      &quot;iv&quot;: 0.10478315447858279,
+      &quot;abs_delta&quot;: 0.19496658312498,
+      &quot;vega&quot;: 1266.8623521853885,
+      &quot;gamma&quot;: 0.0005725195034208823,
+      &quot;oi&quot;: 3142165.0,
+      &quot;volume&quot;: 2340.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 164.3,
+      &quot;iv&quot;: 0.10922690058573717,
+      &quot;abs_delta&quot;: 0.435795696846926,
+      &quot;vega&quot;: 1809.50827290574,
+      &quot;gamma&quot;: 0.0007844825489536115,
+      &quot;oi&quot;: 2409680.0,
+      &quot;volume&quot;: 8320.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 144.3,
+      &quot;iv&quot;: 0.1098718873529898,
+      &quot;abs_delta&quot;: 0.39747210589819837,
+      &quot;vega&quot;: 1772.419512807244,
+      &quot;gamma&quot;: 0.0007638925282461485,
+      &quot;oi&quot;: 311350.0,
+      &quot;volume&quot;: 1950.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 126.0,
+      &quot;iv&quot;: 0.11042607249308994,
+      &quot;abs_delta&quot;: 0.36036336145060877,
+      &quot;vega&quot;: 1719.8201648307872,
+      &quot;gamma&quot;: 0.0007375029046383004,
+      &quot;oi&quot;: 2814695.0,
+      &quot;volume&quot;: 7540.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 110.25,
+      &quot;iv&quot;: 0.1114400004533955,
+      &quot;abs_delta&quot;: 0.3254466907245317,
+      &quot;vega&quot;: 1654.8835387323802,
+      &quot;gamma&quot;: 0.0007031996650054681,
+      &quot;oi&quot;: 269360.0,
+      &quot;volume&quot;: 520.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 96.6,
+      &quot;iv&quot;: 0.11275034725787157,
+      &quot;abs_delta&quot;: 0.2929919332567741,
+      &quot;vega&quot;: 1580.5745536963511,
+      &quot;gamma&quot;: 0.0006638186075565532,
+      &quot;oi&quot;: 2436200.0,
+      &quot;volume&quot;: 6045.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 82.65,
+      &quot;iv&quot;: 0.11287517265275965,
+      &quot;abs_delta&quot;: 0.2606519599913554,
+      &quot;vega&quot;: 1492.51415704252,
+      &quot;gamma&quot;: 0.0006261413077676118,
+      &quot;oi&quot;: 261495.0,
+      &quot;volume&quot;: 1235.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 71.8,
+      &quot;iv&quot;: 0.11409107912858402,
+      &quot;abs_delta&quot;: 0.23234535657883715,
+      &quot;vega&quot;: 1403.3077156223999,
+      &quot;gamma&quot;: 0.0005824431600353728,
+      &quot;oi&quot;: 8679320.0,
+      &quot;volume&quot;: 9620.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 62.7,
+      &quot;iv&quot;: 0.11568026266605154,
+      &quot;abs_delta&quot;: 0.2070536304935907,
+      &quot;vega&quot;: 1313.4135964908473,
+      &quot;gamma&quot;: 0.0005376437060376639,
+      &quot;oi&quot;: 248170.0,
+      &quot;volume&quot;: 2795.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 53.8,
+      &quot;iv&quot;: 0.11655088356069938,
+      &quot;abs_delta&quot;: 0.1825937957891659,
+      &quot;vega&quot;: 1216.6864770327934,
+      &quot;gamma&quot;: 0.0004943282555294868,
+      &quot;oi&quot;: 912600.0,
+      &quot;volume&quot;: 3315.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 46.35,
+      &quot;iv&quot;: 0.11773288149515253,
+      &quot;abs_delta&quot;: 0.16092223329920574,
+      &quot;vega&quot;: 1122.3226335660202,
+      &quot;gamma&quot;: 0.00045141113972057764,
+      &quot;oi&quot;: 433680.0,
+      &quot;volume&quot;: 3445.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 39.85,
+      &quot;iv&quot;: 0.11892812065853395,
+      &quot;abs_delta&quot;: 0.14136371694809824,
+      &quot;vega&quot;: 1029.5812574524593,
+      &quot;gamma&quot;: 0.00040994764540111176,
+      &quot;oi&quot;: 2308280.0,
+      &quot;volume&quot;: 4810.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;enter&quot;,
+  &quot;d_spot_pct_0916&quot;: -0.4528781473636627,
+  &quot;entries_remaining&quot;: 0,
+  &quot;entries_today&quot;: 2,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 2,
+    &quot;entry_premium&quot;: 53.8,
+    &quot;entry_spot&quot;: 24289.0,
+    &quot;entry_ts&quot;: &quot;2026-08-12 13:43:00&quot;,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23900.0,
+    &quot;wing_k&quot;: 8
+  },
+  &quot;entry_i&quot;: 2,
+  &quot;entry_premium&quot;: 53.8,
+  &quot;entry_spot&quot;: 24289.0,
+  &quot;entry_ts&quot;: &quot;2026-08-12 13:43:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;note&quot;: &quot;lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.&quot;,
+  &quot;pred&quot;: {
+    &quot;10m&quot;: 0.6487967104844106,
+    &quot;15m&quot;: 0.6924151903670216,
+    &quot;20m&quot;: 0.705765818869696,
+    &quot;30m&quot;: 0.7073201278186099
+  },
+  &quot;rank_score&quot;: 0.6885744618849345,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;strike&quot;: 23900.0,
+  &quot;thr&quot;: {
+    &quot;10m&quot;: 0.6,
+    &quot;15m&quot;: 0.6,
+    &quot;20m&quot;: 0.6,
+    &quot;30m&quot;: 0.7
+  },
+  &quot;week&quot;: &quot;2026-08-10&quot;,
+  &quot;wing_k&quot;: 8
+}</pre>
+<p>&nbsp;</p>
+<h3>A4 - exit #2 (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;exit&quot;,
+  &quot;datetime&quot;: &quot;2026-08-12 13:59:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24286.4,
+  &quot;vix_close&quot;: 11.9,
+  &quot;entry_details&quot;: {
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;wing_k&quot;: 8,
+    &quot;strike&quot;: 23900.0,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;entry_ts&quot;: &quot;2026-08-12 13:43:00&quot;,
+    &quot;entry_premium&quot;: 53.8,
+    &quot;entry_spot&quot;: 24289.0,
+    &quot;entry_i&quot;: 2
+  },
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 53.9
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;exit&quot;,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 2,
+    &quot;entry_premium&quot;: 53.8,
+    &quot;entry_spot&quot;: 24289.0,
+    &quot;entry_ts&quot;: &quot;2026-08-12 13:43:00&quot;,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23900.0,
+    &quot;wing_k&quot;: 8
+  },
+  &quot;entry_premium&quot;: 53.8,
+  &quot;exit_premium&quot;: 53.9,
+  &quot;exit_reason&quot;: &quot;hold_15m&quot;,
+  &quot;free_at&quot;: &quot;2026-08-12 14:14:00&quot;,
+  &quot;held_minutes&quot;: 16,
+  &quot;premium_return_pct&quot;: -0.8110007582903145,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;spot_return_pct&quot;: -0.010704434105968108,
+  &quot;strike&quot;: 23900.0,
+  &quot;wing_k&quot;: 8
+}</pre>
+<p>&nbsp;</p>
+<h3>A5 - entry #3 blocked (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24296.75,
+  &quot;spot_high&quot;: 24300.75,
+  &quot;spot_low&quot;: 24293.35,
+  &quot;vix_close&quot;: 11.99,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 255.6,
+      &quot;iv&quot;: 0.11465271208873792,
+      &quot;abs_delta&quot;: 0.5676755992671482,
+      &quot;vega&quot;: 1815.0043449291543,
+      &quot;gamma&quot;: 0.0007429149223846478,
+      &quot;oi&quot;: 1181830.0,
+      &quot;volume&quot;: 21905.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 225.6,
+      &quot;iv&quot;: 0.11297675785382691,
+      &quot;abs_delta&quot;: 0.5306500616134439,
+      &quot;vega&quot;: 1836.127917713211,
+      &quot;gamma&quot;: 0.0007627102302540105,
+      &quot;oi&quot;: 211120.0,
+      &quot;volume&quot;: 8645.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 198.0,
+      &quot;iv&quot;: 0.11159817791854039,
+      &quot;abs_delta&quot;: 0.4923579603476314,
+      &quot;vega&quot;: 1841.22771254778,
+      &quot;gamma&quot;: 0.0007742766174953819,
+      &quot;oi&quot;: 1619345.0,
+      &quot;volume&quot;: 32175.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 173.8,
+      &quot;iv&quot;: 0.11102468185438646,
+      &quot;abs_delta&quot;: 0.4536625239603991,
+      &quot;vega&quot;: 1829.1292932932943,
+      &quot;gamma&quot;: 0.0007731621992088347,
+      &quot;oi&quot;: 290355.0,
+      &quot;volume&quot;: 11570.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 151.65,
+      &quot;iv&quot;: 0.11051731619590953,
+      &quot;abs_delta&quot;: 0.41514144814718024,
+      &quot;vega&quot;: 1799.7459690393566,
+      &quot;gamma&quot;: 0.0007642344743668849,
+      &quot;oi&quot;: 6852625.0,
+      &quot;volume&quot;: 67600.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 130.05,
+      &quot;iv&quot;: 0.10923081452638286,
+      &quot;abs_delta&quot;: 0.3762484326589274,
+      &quot;vega&quot;: 1752.237700576846,
+      &quot;gamma&quot;: 0.0007528242379010807,
+      &quot;oi&quot;: 442780.0,
+      &quot;volume&quot;: 11765.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 111.7,
+      &quot;iv&quot;: 0.10869422211888256,
+      &quot;abs_delta&quot;: 0.3388764067829384,
+      &quot;vega&quot;: 1689.2469496454912,
+      &quot;gamma&quot;: 0.0007293440253676371,
+      &quot;oi&quot;: 2908685.0,
+      &quot;volume&quot;: 17420.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 94.95,
+      &quot;iv&quot;: 0.10800111448371548,
+      &quot;abs_delta&quot;: 0.30247855801561957,
+      &quot;vega&quot;: 1610.9500736279438,
+      &quot;gamma&quot;: 0.0007000024967602826,
+      &quot;oi&quot;: 724165.0,
+      &quot;volume&quot;: 8385.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 80.15,
+      &quot;iv&quot;: 0.10739686740727103,
+      &quot;abs_delta&quot;: 0.2677538156120406,
+      &quot;vega&quot;: 1519.9102125828763,
+      &quot;gamma&quot;: 0.0006641590033806314,
+      &quot;oi&quot;: 1978535.0,
+      &quot;volume&quot;: 22880.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 67.25,
+      &quot;iv&quot;: 0.10691924753645306,
+      &quot;abs_delta&quot;: 0.23513765124832026,
+      &quot;vega&quot;: 1418.9988097785854,
+      &quot;gamma&quot;: 0.0006228333837443471,
+      &quot;oi&quot;: 342160.0,
+      &quot;volume&quot;: 12220.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 56.15,
+      &quot;iv&quot;: 0.10659524966208812,
+      &quot;abs_delta&quot;: 0.20498673838399967,
+      &quot;vega&quot;: 1311.5075325865755,
+      &quot;gamma&quot;: 0.0005774025310424883,
+      &quot;oi&quot;: 2845375.0,
+      &quot;volume&quot;: 30615.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 165.3,
+      &quot;iv&quot;: 0.11134840606287863,
+      &quot;abs_delta&quot;: 0.4305866376149058,
+      &quot;vega&quot;: 1813.6192349232247,
+      &quot;gamma&quot;: 0.0007643774277447149,
+      &quot;oi&quot;: 2160275.0,
+      &quot;volume&quot;: 38350.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 146.15,
+      &quot;iv&quot;: 0.11234338976938965,
+      &quot;abs_delta&quot;: 0.39357175701478553,
+      &quot;vega&quot;: 1775.638724435722,
+      &quot;gamma&quot;: 0.00074174192857326,
+      &quot;oi&quot;: 311675.0,
+      &quot;volume&quot;: 5200.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 128.35,
+      &quot;iv&quot;: 0.11309496062508753,
+      &quot;abs_delta&quot;: 0.3577692933533563,
+      &quot;vega&quot;: 1723.2503932826417,
+      &quot;gamma&quot;: 0.0007150738192638968,
+      &quot;oi&quot;: 2729155.0,
+      &quot;volume&quot;: 35490.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 112.0,
+      &quot;iv&quot;: 0.11368883030920435,
+      &quot;abs_delta&quot;: 0.32333589085941283,
+      &quot;vega&quot;: 1657.905514380628,
+      &quot;gamma&quot;: 0.0006843648933059907,
+      &quot;oi&quot;: 265070.0,
+      &quot;volume&quot;: 4095.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 98.5,
+      &quot;iv&quot;: 0.11504345941557922,
+      &quot;abs_delta&quot;: 0.29182135684875066,
+      &quot;vega&quot;: 1584.7470702813057,
+      &quot;gamma&quot;: 0.0006464631439212702,
+      &quot;oi&quot;: 2345200.0,
+      &quot;volume&quot;: 30680.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 86.1,
+      &quot;iv&quot;: 0.11618094075274565,
+      &quot;abs_delta&quot;: 0.26205916672218454,
+      &quot;vega&quot;: 1503.3939889987223,
+      &quot;gamma&quot;: 0.000607272571357139,
+      &quot;oi&quot;: 230230.0,
+      &quot;volume&quot;: 5915.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 74.1,
+      &quot;iv&quot;: 0.1166461853812118,
+      &quot;abs_delta&quot;: 0.23316403345529357,
+      &quot;vega&quot;: 1412.3914839068025,
+      &quot;gamma&quot;: 0.0005682380280536534,
+      &quot;oi&quot;: 8965125.0,
+      &quot;volume&quot;: 53040.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 65.05,
+      &quot;iv&quot;: 0.11830994413815106,
+      &quot;abs_delta&quot;: 0.20859163739733555,
+      &quot;vega&quot;: 1325.1132278704595,
+      &quot;gamma&quot;: 0.0005256267815372187,
+      &quot;oi&quot;: 233415.0,
+      &quot;volume&quot;: 4810.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 55.6,
+      &quot;iv&quot;: 0.11880475617715013,
+      &quot;abs_delta&quot;: 0.18389505128663286,
+      &quot;vega&quot;: 1227.5955112716915,
+      &quot;gamma&quot;: 0.0004849167765002625,
+      &quot;oi&quot;: 878670.0,
+      &quot;volume&quot;: 10530.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 47.85,
+      &quot;iv&quot;: 0.11978275551647583,
+      &quot;abs_delta&quot;: 0.16219497185962217,
+      &quot;vega&quot;: 1133.1868226020254,
+      &quot;gamma&quot;: 0.0004439693215538756,
+      &quot;oi&quot;: 394355.0,
+      &quot;volume&quot;: 5395.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 41.75,
+      &quot;iv&quot;: 0.12142262908403122,
+      &quot;abs_delta&quot;: 0.14378918001367913,
+      &quot;vega&quot;: 1046.1891065813033,
+      &quot;gamma&quot;: 0.000404348937823229,
+      &quot;oi&quot;: 2012595.0,
+      &quot;volume&quot;: 57200.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;no_entry&quot;,
+  &quot;entries_remaining&quot;: 0,
+  &quot;entries_today&quot;: 2,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;reason&quot;: &quot;max_entries_reached&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Fixture files: <code>_postman_real_enter.json</code>, <code>_postman_scenario_a_exit1.json</code>, <code>_postman_real_enter2.json</code>, <code>_postman_scenario_a_exit2.json</code>, <code>_postman_third_entry_fail.json</code>.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Scenario B - enter + positive return exit (<code>take_profit</code>)</h2>
+<p>&nbsp;</p>
+<p><b>Week / day:</b> model <code>2026-08-17</code>, trade <code>2026-08-19</code>, expiry <code>2026-09-01</code>.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Step</th>
+<th>Call</th>
+<th>Expected</th>
+</tr>
+<tr>
+<td>B0</td>
+<td>load + reset</td>
+<td>ok</td>
+</tr>
+<tr>
+<td>B1</td>
+<td>enter 10:05</td>
+<td>action=enter, PE10 @ 31.4, strike 23600</td>
+</tr>
+<tr>
+<td>B2 (optional)</td>
+<td>mark 10:10</td>
+<td>action=hold, ~+0.11%</td>
+</tr>
+<tr>
+<td>B3</td>
+<td>exit 10:20</td>
+<td>action=exit, exit_reason=take_profit, premium_return_pct ~= 6.26</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h3>B0 - setup</h3>
+<p>&nbsp;</p>
+<pre>POST /models/load</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;model_upload&quot;: true,
+  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
+  &quot;week&quot;: &quot;2026-08-17&quot;
+}</pre>
+<p>&nbsp;</p>
+<pre>POST /session/reset</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;trade_date&quot;: &quot;2026-08-19&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;
+}</pre>
+<p>&nbsp;</p>
+<h3>B1 - entry (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-19 10:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;spot_close&quot;: 24096.3,
+  &quot;spot_high&quot;: 24096.3,
+  &quot;spot_low&quot;: 24096.3,
+  &quot;vix_close&quot;: 11.49,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 225.0,
+      &quot;iv&quot;: 0.09870033976478533,
+      &quot;abs_delta&quot;: 0.5769162580873527,
+      &quot;vega&quot;: 1795.1514750753822,
+      &quot;gamma&quot;: 0.0008650744179556415,
+      &quot;oi&quot;: 255190.0,
+      &quot;volume&quot;: 5265.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 196.6,
+      &quot;iv&quot;: 0.09809053430772742,
+      &quot;abs_delta&quot;: 0.5334976265029506,
+      &quot;vega&quot;: 1822.8040891545227,
+      &quot;gamma&quot;: 0.000883860876597351,
+      &quot;oi&quot;: 128895.0,
+      &quot;volume&quot;: 1885.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 170.5,
+      &quot;iv&quot;: 0.09754795190974742,
+      &quot;abs_delta&quot;: 0.48923263701999137,
+      &quot;vega&quot;: 1828.5899923874717,
+      &quot;gamma&quot;: 0.0008915982342827362,
+      &quot;oi&quot;: 697775.0,
+      &quot;volume&quot;: 3250.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 147.0,
+      &quot;iv&quot;: 0.09721862726512716,
+      &quot;abs_delta&quot;: 0.4448372617213915,
+      &quot;vega&quot;: 1811.7412749067933,
+      &quot;gamma&quot;: 0.0008863754331468176,
+      &quot;oi&quot;: 169455.0,
+      &quot;volume&quot;: 845.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 125.5,
+      &quot;iv&quot;: 0.0967741296503583,
+      &quot;abs_delta&quot;: 0.4007955800960826,
+      &quot;vega&quot;: 1772.4035477513441,
+      &quot;gamma&quot;: 0.0008711127156007633,
+      &quot;oi&quot;: 812565.0,
+      &quot;volume&quot;: 1365.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 107.0,
+      &quot;iv&quot;: 0.09680643575305523,
+      &quot;abs_delta&quot;: 0.3583840165308982,
+      &quot;vega&quot;: 1712.7568055949982,
+      &quot;gamma&quot;: 0.0008415162136745205,
+      &quot;oi&quot;: 125060.0,
+      &quot;volume&quot;: 520.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 89.9,
+      &quot;iv&quot;: 0.09643854899463736,
+      &quot;abs_delta&quot;: 0.31703192049305934,
+      &quot;vega&quot;: 1633.3194985291016,
+      &quot;gamma&quot;: 0.0008055481338983824,
+      &quot;oi&quot;: 677755.0,
+      &quot;volume&quot;: 4875.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 75.35,
+      &quot;iv&quot;: 0.09641093632440205,
+      &quot;abs_delta&quot;: 0.2783538681696919,
+      &quot;vega&quot;: 1539.08969216445,
+      &quot;gamma&quot;: 0.0007592916877546002,
+      &quot;oi&quot;: 119925.0,
+      &quot;volume&quot;: 130.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 62.7,
+      &quot;iv&quot;: 0.09641954770091181,
+      &quot;abs_delta&quot;: 0.24226699403448843,
+      &quot;vega&quot;: 1432.7401577686414,
+      &quot;gamma&quot;: 0.0007067622757302458,
+      &quot;oi&quot;: 988195.0,
+      &quot;volume&quot;: 7215.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 52.1,
+      &quot;iv&quot;: 0.09668865474023855,
+      &quot;abs_delta&quot;: 0.2095912698555628,
+      &quot;vega&quot;: 1319.9667351388628,
+      &quot;gamma&quot;: 0.000649319559555393,
+      &quot;oi&quot;: 124475.0,
+      &quot;volume&quot;: 130.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 42.7,
+      &quot;iv&quot;: 0.09670733043179429,
+      &quot;abs_delta&quot;: 0.1792460920475481,
+      &quot;vega&quot;: 1200.0044918889546,
+      &quot;gamma&quot;: 0.0005901935968332141,
+      &quot;oi&quot;: 598000.0,
+      &quot;volume&quot;: 1560.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 147.1,
+      &quot;iv&quot;: 0.10176716813860495,
+      &quot;abs_delta&quot;: 0.4251487462940198,
+      &quot;vega&quot;: 1796.9635209871929,
+      &quot;gamma&quot;: 0.0008398516656176826,
+      &quot;oi&quot;: 417885.0,
+      &quot;volume&quot;: 6045.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 127.2,
+      &quot;iv&quot;: 0.10211921158042313,
+      &quot;abs_delta&quot;: 0.38398487184241237,
+      &quot;vega&quot;: 1751.351306712837,
+      &quot;gamma&quot;: 0.0008157119679327559,
+      &quot;oi&quot;: 108225.0,
+      &quot;volume&quot;: 3575.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 109.9,
+      &quot;iv&quot;: 0.10282258424177279,
+      &quot;abs_delta&quot;: 0.3447575893764686,
+      &quot;vega&quot;: 1688.9450966809916,
+      &quot;gamma&quot;: 0.0007812643975192652,
+      &quot;oi&quot;: 941720.0,
+      &quot;volume&quot;: 15795.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 94.45,
+      &quot;iv&quot;: 0.1035148078269393,
+      &quot;abs_delta&quot;: 0.3075355287777267,
+      &quot;vega&quot;: 1612.0092295388645,
+      &quot;gamma&quot;: 0.0007406892822076435,
+      &quot;oi&quot;: 131430.0,
+      &quot;volume&quot;: 585.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 80.9,
+      &quot;iv&quot;: 0.10430120842213847,
+      &quot;abs_delta&quot;: 0.2727547805807671,
+      &quot;vega&quot;: 1523.7856654427903,
+      &quot;gamma&quot;: 0.0006948731971067341,
+      &quot;oi&quot;: 439270.0,
+      &quot;volume&quot;: 1365.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 68.75,
+      &quot;iv&quot;: 0.10493622873609385,
+      &quot;abs_delta&quot;: 0.24014270894847733,
+      &quot;vega&quot;: 1425.898166567863,
+      &quot;gamma&quot;: 0.0006462998796106632,
+      &quot;oi&quot;: 88400.0,
+      &quot;volume&quot;: 65.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 59.2,
+      &quot;iv&quot;: 0.10638827485102398,
+      &quot;abs_delta&quot;: 0.211812355669177,
+      &quot;vega&quot;: 1328.1547897187124,
+      &quot;gamma&quot;: 0.0005937805160568802,
+      &quot;oi&quot;: 499330.0,
+      &quot;volume&quot;: 4745.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23750.0,
+      &quot;option_close&quot;: 50.45,
+      &quot;iv&quot;: 0.10749936418392483,
+      &quot;abs_delta&quot;: 0.18542096580677558,
+      &quot;vega&quot;: 1225.671429447759,
+      &quot;gamma&quot;: 0.0005422994747600578,
+      &quot;oi&quot;: 44200.0,
+      &quot;volume&quot;: 130.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23700.0,
+      &quot;option_close&quot;: 42.85,
+      &quot;iv&quot;: 0.10860488864979587,
+      &quot;abs_delta&quot;: 0.16158273112839816,
+      &quot;vega&quot;: 1122.8424098621401,
+      &quot;gamma&quot;: 0.0004917455625361402,
+      &quot;oi&quot;: 489125.0,
+      &quot;volume&quot;: 2015.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23650.0,
+      &quot;option_close&quot;: 35.9,
+      &quot;iv&quot;: 0.10933465280240012,
+      &quot;abs_delta&quot;: 0.1393980476350074,
+      &quot;vega&quot;: 1017.5877817573584,
+      &quot;gamma&quot;: 0.00044267507566853905,
+      &quot;oi&quot;: 78780.0,
+      &quot;volume&quot;: 65.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23600.0,
+      &quot;option_close&quot;: 31.4,
+      &quot;iv&quot;: 0.11164294099358962,
+      &quot;abs_delta&quot;: 0.12288365639044607,
+      &quot;vega&quot;: 932.6800305401295,
+      &quot;gamma&quot;: 0.00039734927629234406,
+      &quot;oi&quot;: 709215.0,
+      &quot;volume&quot;: 2015.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;enter&quot;,
+  &quot;d_spot_pct_0916&quot;: -0.058688245713710785,
+  &quot;entries_remaining&quot;: 1,
+  &quot;entries_today&quot;: 1,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 31.4,
+    &quot;entry_spot&quot;: 24096.3,
+    &quot;entry_ts&quot;: &quot;2026-08-19 10:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-09-01&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23600.0,
+    &quot;wing_k&quot;: 10
+  },
+  &quot;entry_i&quot;: 1,
+  &quot;entry_premium&quot;: 31.4,
+  &quot;entry_spot&quot;: 24096.3,
+  &quot;entry_ts&quot;: &quot;2026-08-19 10:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;note&quot;: &quot;lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.&quot;,
+  &quot;pred&quot;: {
+    &quot;10m&quot;: 0.619759961724758,
+    &quot;15m&quot;: 0.6394353970454049,
+    &quot;20m&quot;: 0.6643686293220751,
+    &quot;30m&quot;: 0.7763053915449253
+  },
+  &quot;rank_score&quot;: 0.6749673449092908,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;strike&quot;: 23600.0,
+  &quot;thr&quot;: {
+    &quot;10m&quot;: 0.6,
+    &quot;15m&quot;: 0.6,
+    &quot;20m&quot;: 0.6,
+    &quot;30m&quot;: 0.7
+  },
+  &quot;week&quot;: &quot;2026-08-17&quot;,
+  &quot;wing_k&quot;: 10
+}</pre>
+<p>&nbsp;</p>
+<h3>B2 - hold (optional, full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;exit&quot;,
+  &quot;datetime&quot;: &quot;2026-08-19 10:10:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;spot_close&quot;: 24093.65,
+  &quot;vix_close&quot;: 11.49,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 31.4,
+    &quot;entry_spot&quot;: 24096.3,
+    &quot;entry_ts&quot;: &quot;2026-08-19 10:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-09-01&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23600.0,
+    &quot;wing_k&quot;: 10
+  },
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23600.0,
+      &quot;option_close&quot;: 31.75
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;hold&quot;,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 31.4,
+    &quot;entry_spot&quot;: 24096.3,
+    &quot;entry_ts&quot;: &quot;2026-08-19 10:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-09-01&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23600.0,
+    &quot;wing_k&quot;: 10
+  },
+  &quot;entry_premium&quot;: 31.4,
+  &quot;held_minutes&quot;: 5,
+  &quot;mark_premium&quot;: 31.75,
+  &quot;premium_return_pct&quot;: 0.10853376429953432,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;spot_return_pct&quot;: -0.010997539041257554,
+  &quot;strike&quot;: 23600.0,
+  &quot;wing_k&quot;: 10
+}</pre>
+<p>&nbsp;</p>
+<h3>B3 - take-profit exit (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;exit&quot;,
+  &quot;datetime&quot;: &quot;2026-08-19 10:20:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;spot_close&quot;: 24066.1,
+  &quot;vix_close&quot;: 11.45,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 31.4,
+    &quot;entry_spot&quot;: 24096.3,
+    &quot;entry_ts&quot;: &quot;2026-08-19 10:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-09-01&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23600.0,
+    &quot;wing_k&quot;: 10
+  },
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23600.0,
+      &quot;option_close&quot;: 33.7
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;exit&quot;,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 31.4,
+    &quot;entry_spot&quot;: 24096.3,
+    &quot;entry_ts&quot;: &quot;2026-08-19 10:05:00&quot;,
+    &quot;expiry&quot;: &quot;2026-09-01&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23600.0,
+    &quot;wing_k&quot;: 10
+  },
+  &quot;entry_premium&quot;: 31.4,
+  &quot;exit_premium&quot;: 33.7,
+  &quot;exit_reason&quot;: &quot;take_profit&quot;,
+  &quot;free_at&quot;: &quot;2026-08-19 10:35:00&quot;,
+  &quot;held_minutes&quot;: 15,
+  &quot;premium_return_pct&quot;: 6.256931901004559,
+  &quot;side&quot;: &quot;PE&quot;,
+  &quot;spot_return_pct&quot;: -0.12533044492307743,
+  &quot;strike&quot;: 23600.0,
+  &quot;wing_k&quot;: 10
+}</pre>
+<p>&nbsp;</p>
+<p>Fixture files: <code>_postman_positive_tp_entry.json</code>, <code>_postman_hold.json</code>, <code>_postman_positive_tp_exit.json</code>.</p>
+<p>&nbsp;</p>
+<h3>B-alt - positive <code>hold_15m</code> exit (week of Scenario A)</h3>
+<p>&nbsp;</p>
+<p>Setup = <b>A0</b>. Then entry + exit below (~<b>+1.86%</b>).</p>
+<p>&nbsp;</p>
+<h4>B-alt entry (full)</h4>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 13:43:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24289.0,
+  &quot;spot_high&quot;: 24289.0,
+  &quot;spot_low&quot;: 24289.0,
+  &quot;vix_close&quot;: 12.0,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 243.85,
+      &quot;iv&quot;: 0.11128362027225265,
+      &quot;abs_delta&quot;: 0.5631795847778766,
+      &quot;vega&quot;: 1810.2632965035048,
+      &quot;gamma&quot;: 0.0007703051914180399,
+      &quot;oi&quot;: 1573715.0,
+      &quot;volume&quot;: 7410.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 215.2,
+      &quot;iv&quot;: 0.11020678006532554,
+      &quot;abs_delta&quot;: 0.5246403251911955,
+      &quot;vega&quot;: 1829.8035819116574,
+      &quot;gamma&quot;: 0.0007862279596674241,
+      &quot;oi&quot;: 337155.0,
+      &quot;volume&quot;: 715.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 189.3,
+      &quot;iv&quot;: 0.1095772660154901,
+      &quot;abs_delta&quot;: 0.4852802769944634,
+      &quot;vega&quot;: 1832.0534906756454,
+      &quot;gamma&quot;: 0.0007917170787377237,
+      &quot;oi&quot;: 2049320.0,
+      &quot;volume&quot;: 19565.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 164.8,
+      &quot;iv&quot;: 0.10863492254866176,
+      &quot;abs_delta&quot;: 0.4455143140131051,
+      &quot;vega&quot;: 1816.176717619122,
+      &quot;gamma&quot;: 0.0007916641328541169,
+      &quot;oi&quot;: 309465.0,
+      &quot;volume&quot;: 1300.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 142.4,
+      &quot;iv&quot;: 0.10774954929138246,
+      &quot;abs_delta&quot;: 0.40574346350283197,
+      &quot;vega&quot;: 1781.8913793063034,
+      &quot;gamma&quot;: 0.0007831015595561145,
+      &quot;oi&quot;: 7174700.0,
+      &quot;volume&quot;: 23270.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 122.05,
+      &quot;iv&quot;: 0.10689391877847317,
+      &quot;abs_delta&quot;: 0.36640588300927757,
+      &quot;vega&quot;: 1729.5230838026828,
+      &quot;gamma&quot;: 0.000766170962529705,
+      &quot;oi&quot;: 489515.0,
+      &quot;volume&quot;: 715.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 103.9,
+      &quot;iv&quot;: 0.10617299869180853,
+      &quot;abs_delta&quot;: 0.32811351780084796,
+      &quot;vega&quot;: 1660.383930580215,
+      &quot;gamma&quot;: 0.0007405370000395938,
+      &quot;oi&quot;: 2978105.0,
+      &quot;volume&quot;: 3770.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 88.3,
+      &quot;iv&quot;: 0.105856250059979,
+      &quot;abs_delta&quot;: 0.29187932079433,
+      &quot;vega&quot;: 1577.7814579366711,
+      &quot;gamma&quot;: 0.0007058016465037006,
+      &quot;oi&quot;: 786110.0,
+      &quot;volume&quot;: 65.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 74.05,
+      &quot;iv&quot;: 0.10525754789849544,
+      &quot;abs_delta&quot;: 0.2569150603630199,
+      &quot;vega&quot;: 1481.4017204303993,
+      &quot;gamma&quot;: 0.0006664566728158438,
+      &quot;oi&quot;: 2165215.0,
+      &quot;volume&quot;: 3185.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 61.65,
+      &quot;iv&quot;: 0.10474622167631076,
+      &quot;abs_delta&quot;: 0.22416201107362405,
+      &quot;vega&quot;: 1375.3052034541315,
+      &quot;gamma&quot;: 0.0006217460632375052,
+      &quot;oi&quot;: 367835.0,
+      &quot;volume&quot;: 20995.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 51.55,
+      &quot;iv&quot;: 0.10478315447858279,
+      &quot;abs_delta&quot;: 0.19496658312498,
+      &quot;vega&quot;: 1266.8623521853885,
+      &quot;gamma&quot;: 0.0005725195034208823,
+      &quot;oi&quot;: 3142165.0,
+      &quot;volume&quot;: 2340.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 164.3,
+      &quot;iv&quot;: 0.10922690058573717,
+      &quot;abs_delta&quot;: 0.435795696846926,
+      &quot;vega&quot;: 1809.50827290574,
+      &quot;gamma&quot;: 0.0007844825489536115,
+      &quot;oi&quot;: 2409680.0,
+      &quot;volume&quot;: 8320.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 144.3,
+      &quot;iv&quot;: 0.1098718873529898,
+      &quot;abs_delta&quot;: 0.39747210589819837,
+      &quot;vega&quot;: 1772.419512807244,
+      &quot;gamma&quot;: 0.0007638925282461485,
+      &quot;oi&quot;: 311350.0,
+      &quot;volume&quot;: 1950.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 126.0,
+      &quot;iv&quot;: 0.11042607249308994,
+      &quot;abs_delta&quot;: 0.36036336145060877,
+      &quot;vega&quot;: 1719.8201648307872,
+      &quot;gamma&quot;: 0.0007375029046383004,
+      &quot;oi&quot;: 2814695.0,
+      &quot;volume&quot;: 7540.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 110.25,
+      &quot;iv&quot;: 0.1114400004533955,
+      &quot;abs_delta&quot;: 0.3254466907245317,
+      &quot;vega&quot;: 1654.8835387323802,
+      &quot;gamma&quot;: 0.0007031996650054681,
+      &quot;oi&quot;: 269360.0,
+      &quot;volume&quot;: 520.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 96.6,
+      &quot;iv&quot;: 0.11275034725787157,
+      &quot;abs_delta&quot;: 0.2929919332567741,
+      &quot;vega&quot;: 1580.5745536963511,
+      &quot;gamma&quot;: 0.0006638186075565532,
+      &quot;oi&quot;: 2436200.0,
+      &quot;volume&quot;: 6045.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 82.65,
+      &quot;iv&quot;: 0.11287517265275965,
+      &quot;abs_delta&quot;: 0.2606519599913554,
+      &quot;vega&quot;: 1492.51415704252,
+      &quot;gamma&quot;: 0.0006261413077676118,
+      &quot;oi&quot;: 261495.0,
+      &quot;volume&quot;: 1235.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 71.8,
+      &quot;iv&quot;: 0.11409107912858402,
+      &quot;abs_delta&quot;: 0.23234535657883715,
+      &quot;vega&quot;: 1403.3077156223999,
+      &quot;gamma&quot;: 0.0005824431600353728,
+      &quot;oi&quot;: 8679320.0,
+      &quot;volume&quot;: 9620.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 62.7,
+      &quot;iv&quot;: 0.11568026266605154,
+      &quot;abs_delta&quot;: 0.2070536304935907,
+      &quot;vega&quot;: 1313.4135964908473,
+      &quot;gamma&quot;: 0.0005376437060376639,
+      &quot;oi&quot;: 248170.0,
+      &quot;volume&quot;: 2795.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 53.8,
+      &quot;iv&quot;: 0.11655088356069938,
+      &quot;abs_delta&quot;: 0.1825937957891659,
+      &quot;vega&quot;: 1216.6864770327934,
+      &quot;gamma&quot;: 0.0004943282555294868,
+      &quot;oi&quot;: 912600.0,
+      &quot;volume&quot;: 3315.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 46.35,
+      &quot;iv&quot;: 0.11773288149515253,
+      &quot;abs_delta&quot;: 0.16092223329920574,
+      &quot;vega&quot;: 1122.3226335660202,
+      &quot;gamma&quot;: 0.00045141113972057764,
+      &quot;oi&quot;: 433680.0,
+      &quot;volume&quot;: 3445.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 39.85,
+      &quot;iv&quot;: 0.11892812065853395,
+      &quot;abs_delta&quot;: 0.14136371694809824,
+      &quot;vega&quot;: 1029.5812574524593,
+      &quot;gamma&quot;: 0.00040994764540111176,
+      &quot;oi&quot;: 2308280.0,
+      &quot;volume&quot;: 4810.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<h4>B-alt exit (full)</h4>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;exit&quot;,
+  &quot;datetime&quot;: &quot;2026-08-12 13:58:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24282.35,
+  &quot;vix_close&quot;: 11.98,
+  &quot;entry_details&quot;: {
+    &quot;entry_i&quot;: 1,
+    &quot;entry_premium&quot;: 53.8,
+    &quot;entry_spot&quot;: 24289.0,
+    &quot;entry_ts&quot;: &quot;2026-08-12 13:43:00&quot;,
+    &quot;expiry&quot;: &quot;2026-08-25&quot;,
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;strike&quot;: 23900.0,
+    &quot;wing_k&quot;: 8
+  },
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 55.35
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Scenario C - re-entry cooldown 15m (<code>in_cooldown_period</code>)</h2>
+<p>&nbsp;</p>
+<p>Matches notebook <code>REENTRY_COOLDOWN_MIN = 15</code>.</p>
+<p>&nbsp;</p>
+<p>Flow: run <b>B0 -&gt; B1 -&gt; B3</b> (exit at 10:20 sets <code>free_at = 10:35</code>).</p>
+<p>Then call entry at <b>10:25</b> (still inside cooldown).</p>
+<p>&nbsp;</p>
+<h3>C1 - entry during cooldown (full)</h3>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-19 10:25:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;spot_close&quot;: 24066.7,
+  &quot;spot_high&quot;: 24066.7,
+  &quot;spot_low&quot;: 24066.7,
+  &quot;vix_close&quot;: 11.49,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 225.0,
+      &quot;iv&quot;: 0.09870033976478533,
+      &quot;abs_delta&quot;: 0.5769162580873527,
+      &quot;vega&quot;: 1795.1514750753822,
+      &quot;gamma&quot;: 0.0008650744179556415,
+      &quot;oi&quot;: 255190.0,
+      &quot;volume&quot;: 5265.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 196.6,
+      &quot;iv&quot;: 0.09809053430772742,
+      &quot;abs_delta&quot;: 0.5334976265029506,
+      &quot;vega&quot;: 1822.8040891545227,
+      &quot;gamma&quot;: 0.000883860876597351,
+      &quot;oi&quot;: 128895.0,
+      &quot;volume&quot;: 1885.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 170.5,
+      &quot;iv&quot;: 0.09754795190974742,
+      &quot;abs_delta&quot;: 0.48923263701999137,
+      &quot;vega&quot;: 1828.5899923874717,
+      &quot;gamma&quot;: 0.0008915982342827362,
+      &quot;oi&quot;: 697775.0,
+      &quot;volume&quot;: 3250.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 147.0,
+      &quot;iv&quot;: 0.09721862726512716,
+      &quot;abs_delta&quot;: 0.4448372617213915,
+      &quot;vega&quot;: 1811.7412749067933,
+      &quot;gamma&quot;: 0.0008863754331468176,
+      &quot;oi&quot;: 169455.0,
+      &quot;volume&quot;: 845.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 125.5,
+      &quot;iv&quot;: 0.0967741296503583,
+      &quot;abs_delta&quot;: 0.4007955800960826,
+      &quot;vega&quot;: 1772.4035477513441,
+      &quot;gamma&quot;: 0.0008711127156007633,
+      &quot;oi&quot;: 812565.0,
+      &quot;volume&quot;: 1365.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 107.0,
+      &quot;iv&quot;: 0.09680643575305523,
+      &quot;abs_delta&quot;: 0.3583840165308982,
+      &quot;vega&quot;: 1712.7568055949982,
+      &quot;gamma&quot;: 0.0008415162136745205,
+      &quot;oi&quot;: 125060.0,
+      &quot;volume&quot;: 520.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 89.9,
+      &quot;iv&quot;: 0.09643854899463736,
+      &quot;abs_delta&quot;: 0.31703192049305934,
+      &quot;vega&quot;: 1633.3194985291016,
+      &quot;gamma&quot;: 0.0008055481338983824,
+      &quot;oi&quot;: 677755.0,
+      &quot;volume&quot;: 4875.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 75.35,
+      &quot;iv&quot;: 0.09641093632440205,
+      &quot;abs_delta&quot;: 0.2783538681696919,
+      &quot;vega&quot;: 1539.08969216445,
+      &quot;gamma&quot;: 0.0007592916877546002,
+      &quot;oi&quot;: 119925.0,
+      &quot;volume&quot;: 130.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 62.7,
+      &quot;iv&quot;: 0.09641954770091181,
+      &quot;abs_delta&quot;: 0.24226699403448843,
+      &quot;vega&quot;: 1432.7401577686414,
+      &quot;gamma&quot;: 0.0007067622757302458,
+      &quot;oi&quot;: 988195.0,
+      &quot;volume&quot;: 7215.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 52.1,
+      &quot;iv&quot;: 0.09668865474023855,
+      &quot;abs_delta&quot;: 0.2095912698555628,
+      &quot;vega&quot;: 1319.9667351388628,
+      &quot;gamma&quot;: 0.000649319559555393,
+      &quot;oi&quot;: 124475.0,
+      &quot;volume&quot;: 130.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 42.7,
+      &quot;iv&quot;: 0.09670733043179429,
+      &quot;abs_delta&quot;: 0.1792460920475481,
+      &quot;vega&quot;: 1200.0044918889546,
+      &quot;gamma&quot;: 0.0005901935968332141,
+      &quot;oi&quot;: 598000.0,
+      &quot;volume&quot;: 1560.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 147.1,
+      &quot;iv&quot;: 0.10176716813860495,
+      &quot;abs_delta&quot;: 0.4251487462940198,
+      &quot;vega&quot;: 1796.9635209871929,
+      &quot;gamma&quot;: 0.0008398516656176826,
+      &quot;oi&quot;: 417885.0,
+      &quot;volume&quot;: 6045.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 127.2,
+      &quot;iv&quot;: 0.10211921158042313,
+      &quot;abs_delta&quot;: 0.38398487184241237,
+      &quot;vega&quot;: 1751.351306712837,
+      &quot;gamma&quot;: 0.0008157119679327559,
+      &quot;oi&quot;: 108225.0,
+      &quot;volume&quot;: 3575.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 109.9,
+      &quot;iv&quot;: 0.10282258424177279,
+      &quot;abs_delta&quot;: 0.3447575893764686,
+      &quot;vega&quot;: 1688.9450966809916,
+      &quot;gamma&quot;: 0.0007812643975192652,
+      &quot;oi&quot;: 941720.0,
+      &quot;volume&quot;: 15795.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 94.45,
+      &quot;iv&quot;: 0.1035148078269393,
+      &quot;abs_delta&quot;: 0.3075355287777267,
+      &quot;vega&quot;: 1612.0092295388645,
+      &quot;gamma&quot;: 0.0007406892822076435,
+      &quot;oi&quot;: 131430.0,
+      &quot;volume&quot;: 585.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 80.9,
+      &quot;iv&quot;: 0.10430120842213847,
+      &quot;abs_delta&quot;: 0.2727547805807671,
+      &quot;vega&quot;: 1523.7856654427903,
+      &quot;gamma&quot;: 0.0006948731971067341,
+      &quot;oi&quot;: 439270.0,
+      &quot;volume&quot;: 1365.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 68.75,
+      &quot;iv&quot;: 0.10493622873609385,
+      &quot;abs_delta&quot;: 0.24014270894847733,
+      &quot;vega&quot;: 1425.898166567863,
+      &quot;gamma&quot;: 0.0006462998796106632,
+      &quot;oi&quot;: 88400.0,
+      &quot;volume&quot;: 65.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 59.2,
+      &quot;iv&quot;: 0.10638827485102398,
+      &quot;abs_delta&quot;: 0.211812355669177,
+      &quot;vega&quot;: 1328.1547897187124,
+      &quot;gamma&quot;: 0.0005937805160568802,
+      &quot;oi&quot;: 499330.0,
+      &quot;volume&quot;: 4745.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23750.0,
+      &quot;option_close&quot;: 50.45,
+      &quot;iv&quot;: 0.10749936418392483,
+      &quot;abs_delta&quot;: 0.18542096580677558,
+      &quot;vega&quot;: 1225.671429447759,
+      &quot;gamma&quot;: 0.0005422994747600578,
+      &quot;oi&quot;: 44200.0,
+      &quot;volume&quot;: 130.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23700.0,
+      &quot;option_close&quot;: 42.85,
+      &quot;iv&quot;: 0.10860488864979587,
+      &quot;abs_delta&quot;: 0.16158273112839816,
+      &quot;vega&quot;: 1122.8424098621401,
+      &quot;gamma&quot;: 0.0004917455625361402,
+      &quot;oi&quot;: 489125.0,
+      &quot;volume&quot;: 2015.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23650.0,
+      &quot;option_close&quot;: 35.9,
+      &quot;iv&quot;: 0.10933465280240012,
+      &quot;abs_delta&quot;: 0.1393980476350074,
+      &quot;vega&quot;: 1017.5877817573584,
+      &quot;gamma&quot;: 0.00044267507566853905,
+      &quot;oi&quot;: 78780.0,
+      &quot;volume&quot;: 65.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23600.0,
+      &quot;option_close&quot;: 31.4,
+      &quot;iv&quot;: 0.11164294099358962,
+      &quot;abs_delta&quot;: 0.12288365639044607,
+      &quot;vega&quot;: 932.6800305401295,
+      &quot;gamma&quot;: 0.00039734927629234406,
+      &quot;oi&quot;: 709215.0,
+      &quot;volume&quot;: 2015.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (<code>result</code> from live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;no_entry&quot;,
+  &quot;cooldown_minutes&quot;: 15,
+  &quot;entries_remaining&quot;: 1,
+  &quot;entries_today&quot;: 1,
+  &quot;free_at&quot;: &quot;2026-08-19 10:35:00&quot;,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;message&quot;: &quot;in cooldown period \u2014 next entry allowed at 2026-08-19 10:35:00 (15m after last exit; 10m remaining)&quot;,
+  &quot;minutes_remaining&quot;: 10,
+  &quot;reason&quot;: &quot;in_cooldown_period&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Fixture: <code>_postman_cooldown_entry.json</code>.</p>
+<p>&nbsp;</p>
+<p>After <code>free_at</code> (datetime <code>&gt;= 2026-08-19 10:35:00</code>) the cooldown check clears; entry may still be <code>andgate_not_met</code> or <code>enter</code> depending on scores.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Scenario D - edge cases</h2>
+<p>&nbsp;</p>
+<p>Run each after a valid <code>/models/load</code>. Unless noted, also <code>/session/reset</code> for the trade date used in the body.</p>
+<p>&nbsp;</p>
+<h3>D1 - decide without prepare</h3>
+<p>&nbsp;</p>
+<p>Skip prepare/reset. <code>POST /decide</code> with Scenario A entry body (A1).</p>
+<p>&nbsp;</p>
+<p><b>Expected:</b> HTTP <b>400</b> - <code>/session/prepare</code> mandatory.</p>
+<p>&nbsp;</p>
+<h3>D2 - trade_date outside loaded OOT week</h3>
+<p>&nbsp;</p>
+<pre>POST /models/load</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;model_upload&quot;: true,
+  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
+  &quot;week&quot;: &quot;2026-08-10&quot;
+}</pre>
+<p>&nbsp;</p>
+<pre>POST /session/prepare</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;trade_date&quot;: &quot;2026-09-01&quot;,
+  &quot;expiry&quot;: &quot;2026-09-08&quot;
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;http_status&quot;: 400,
+  &quot;error&quot;: &quot;trade_date 2026-09-01 is outside loaded model OOT week 2026-08-10 (valid 2026-08-10 .. 2026-08-14). POST /models/load with model_upload=true and week=\&quot;2026-08-31\&quot; (or asof=\&quot;2026-09-01\&quot;) then re-run /session/prepare.&quot;
+}</pre>
+<p>&nbsp;</p>
+<h3>D3 - outside feed / entry window (full entry shape)</h3>
+<p>&nbsp;</p>
+<p>Requires A0 first (same day prepared).</p>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 14:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24296.75,
+  &quot;spot_high&quot;: 24300.75,
+  &quot;spot_low&quot;: 24293.35,
+  &quot;vix_close&quot;: 11.99,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 255.6,
+      &quot;iv&quot;: 0.11465271208873792,
+      &quot;abs_delta&quot;: 0.5676755992671482,
+      &quot;vega&quot;: 1815.0043449291543,
+      &quot;gamma&quot;: 0.0007429149223846478,
+      &quot;oi&quot;: 1181830.0,
+      &quot;volume&quot;: 21905.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 225.6,
+      &quot;iv&quot;: 0.11297675785382691,
+      &quot;abs_delta&quot;: 0.5306500616134439,
+      &quot;vega&quot;: 1836.127917713211,
+      &quot;gamma&quot;: 0.0007627102302540105,
+      &quot;oi&quot;: 211120.0,
+      &quot;volume&quot;: 8645.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 198.0,
+      &quot;iv&quot;: 0.11159817791854039,
+      &quot;abs_delta&quot;: 0.4923579603476314,
+      &quot;vega&quot;: 1841.22771254778,
+      &quot;gamma&quot;: 0.0007742766174953819,
+      &quot;oi&quot;: 1619345.0,
+      &quot;volume&quot;: 32175.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 173.8,
+      &quot;iv&quot;: 0.11102468185438646,
+      &quot;abs_delta&quot;: 0.4536625239603991,
+      &quot;vega&quot;: 1829.1292932932943,
+      &quot;gamma&quot;: 0.0007731621992088347,
+      &quot;oi&quot;: 290355.0,
+      &quot;volume&quot;: 11570.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 151.65,
+      &quot;iv&quot;: 0.11051731619590953,
+      &quot;abs_delta&quot;: 0.41514144814718024,
+      &quot;vega&quot;: 1799.7459690393566,
+      &quot;gamma&quot;: 0.0007642344743668849,
+      &quot;oi&quot;: 6852625.0,
+      &quot;volume&quot;: 67600.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 130.05,
+      &quot;iv&quot;: 0.10923081452638286,
+      &quot;abs_delta&quot;: 0.3762484326589274,
+      &quot;vega&quot;: 1752.237700576846,
+      &quot;gamma&quot;: 0.0007528242379010807,
+      &quot;oi&quot;: 442780.0,
+      &quot;volume&quot;: 11765.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 111.7,
+      &quot;iv&quot;: 0.10869422211888256,
+      &quot;abs_delta&quot;: 0.3388764067829384,
+      &quot;vega&quot;: 1689.2469496454912,
+      &quot;gamma&quot;: 0.0007293440253676371,
+      &quot;oi&quot;: 2908685.0,
+      &quot;volume&quot;: 17420.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 94.95,
+      &quot;iv&quot;: 0.10800111448371548,
+      &quot;abs_delta&quot;: 0.30247855801561957,
+      &quot;vega&quot;: 1610.9500736279438,
+      &quot;gamma&quot;: 0.0007000024967602826,
+      &quot;oi&quot;: 724165.0,
+      &quot;volume&quot;: 8385.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 80.15,
+      &quot;iv&quot;: 0.10739686740727103,
+      &quot;abs_delta&quot;: 0.2677538156120406,
+      &quot;vega&quot;: 1519.9102125828763,
+      &quot;gamma&quot;: 0.0006641590033806314,
+      &quot;oi&quot;: 1978535.0,
+      &quot;volume&quot;: 22880.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 67.25,
+      &quot;iv&quot;: 0.10691924753645306,
+      &quot;abs_delta&quot;: 0.23513765124832026,
+      &quot;vega&quot;: 1418.9988097785854,
+      &quot;gamma&quot;: 0.0006228333837443471,
+      &quot;oi&quot;: 342160.0,
+      &quot;volume&quot;: 12220.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 56.15,
+      &quot;iv&quot;: 0.10659524966208812,
+      &quot;abs_delta&quot;: 0.20498673838399967,
+      &quot;vega&quot;: 1311.5075325865755,
+      &quot;gamma&quot;: 0.0005774025310424883,
+      &quot;oi&quot;: 2845375.0,
+      &quot;volume&quot;: 30615.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 165.3,
+      &quot;iv&quot;: 0.11134840606287863,
+      &quot;abs_delta&quot;: 0.4305866376149058,
+      &quot;vega&quot;: 1813.6192349232247,
+      &quot;gamma&quot;: 0.0007643774277447149,
+      &quot;oi&quot;: 2160275.0,
+      &quot;volume&quot;: 38350.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 146.15,
+      &quot;iv&quot;: 0.11234338976938965,
+      &quot;abs_delta&quot;: 0.39357175701478553,
+      &quot;vega&quot;: 1775.638724435722,
+      &quot;gamma&quot;: 0.00074174192857326,
+      &quot;oi&quot;: 311675.0,
+      &quot;volume&quot;: 5200.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 128.35,
+      &quot;iv&quot;: 0.11309496062508753,
+      &quot;abs_delta&quot;: 0.3577692933533563,
+      &quot;vega&quot;: 1723.2503932826417,
+      &quot;gamma&quot;: 0.0007150738192638968,
+      &quot;oi&quot;: 2729155.0,
+      &quot;volume&quot;: 35490.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 112.0,
+      &quot;iv&quot;: 0.11368883030920435,
+      &quot;abs_delta&quot;: 0.32333589085941283,
+      &quot;vega&quot;: 1657.905514380628,
+      &quot;gamma&quot;: 0.0006843648933059907,
+      &quot;oi&quot;: 265070.0,
+      &quot;volume&quot;: 4095.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 98.5,
+      &quot;iv&quot;: 0.11504345941557922,
+      &quot;abs_delta&quot;: 0.29182135684875066,
+      &quot;vega&quot;: 1584.7470702813057,
+      &quot;gamma&quot;: 0.0006464631439212702,
+      &quot;oi&quot;: 2345200.0,
+      &quot;volume&quot;: 30680.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 86.1,
+      &quot;iv&quot;: 0.11618094075274565,
+      &quot;abs_delta&quot;: 0.26205916672218454,
+      &quot;vega&quot;: 1503.3939889987223,
+      &quot;gamma&quot;: 0.000607272571357139,
+      &quot;oi&quot;: 230230.0,
+      &quot;volume&quot;: 5915.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 74.1,
+      &quot;iv&quot;: 0.1166461853812118,
+      &quot;abs_delta&quot;: 0.23316403345529357,
+      &quot;vega&quot;: 1412.3914839068025,
+      &quot;gamma&quot;: 0.0005682380280536534,
+      &quot;oi&quot;: 8965125.0,
+      &quot;volume&quot;: 53040.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 65.05,
+      &quot;iv&quot;: 0.11830994413815106,
+      &quot;abs_delta&quot;: 0.20859163739733555,
+      &quot;vega&quot;: 1325.1132278704595,
+      &quot;gamma&quot;: 0.0005256267815372187,
+      &quot;oi&quot;: 233415.0,
+      &quot;volume&quot;: 4810.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 55.6,
+      &quot;iv&quot;: 0.11880475617715013,
+      &quot;abs_delta&quot;: 0.18389505128663286,
+      &quot;vega&quot;: 1227.5955112716915,
+      &quot;gamma&quot;: 0.0004849167765002625,
+      &quot;oi&quot;: 878670.0,
+      &quot;volume&quot;: 10530.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 47.85,
+      &quot;iv&quot;: 0.11978275551647583,
+      &quot;abs_delta&quot;: 0.16219497185962217,
+      &quot;vega&quot;: 1133.1868226020254,
+      &quot;gamma&quot;: 0.0004439693215538756,
+      &quot;oi&quot;: 394355.0,
+      &quot;volume&quot;: 5395.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 41.75,
+      &quot;iv&quot;: 0.12142262908403122,
+      &quot;abs_delta&quot;: 0.14378918001367913,
+      &quot;vega&quot;: 1046.1891065813033,
+      &quot;gamma&quot;: 0.000404348937823229,
+      &quot;oi&quot;: 2012595.0,
+      &quot;volume&quot;: 57200.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Expected:</b> HTTP <b>400</b> (datetime after feed end 14:00) <b>or</b> <code>action=no_entry</code> / <code>reason=outside_entry_window</code>.</p>
+<p>&nbsp;</p>
+<p>Fixture: <code>_postman_edge_outside_window.json</code>.</p>
+<p>&nbsp;</p>
+<h3>D4 - incomplete wing chain (not full CE/PE 0..10)</h3>
+<p>&nbsp;</p>
+<p>Requires A0.</p>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 11:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24296.75,
+  &quot;vix_close&quot;: 11.9,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 74.1,
+      &quot;oi&quot;: 1,
+      &quot;volume&quot;: 1
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;http_status&quot;: 400,
+  &quot;error&quot;: &quot;\&quot;wings[0] missing &#x27;iv&#x27;\&quot;&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Fixture: <code>_postman_edge_missing_wings.json</code>.</p>
+<p>&nbsp;</p>
+<h3>D5 - full 22 wings but missing <code>oi</code> / <code>volume</code></h3>
+<p>&nbsp;</p>
+<p>Requires A0.</p>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 11:05:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24296.75,
+  &quot;spot_high&quot;: 24296.75,
+  &quot;spot_low&quot;: 24296.75,
+  &quot;vix_close&quot;: 11.9,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 100.0,
+      &quot;iv&quot;: 0.1,
+      &quot;abs_delta&quot;: 0.3,
+      &quot;vega&quot;: 1000.0,
+      &quot;gamma&quot;: 0.0005
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;http_status&quot;: 400,
+  &quot;error&quot;: &quot;\&quot;wings[0] missing &#x27;oi&#x27; (aliases: OI, OpenInterest)\&quot;&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Fixture: <code>_postman_edge_missing_oi_volume.json</code>.</p>
+<p>&nbsp;</p>
+<h3>D6 - exit without <code>entry_details</code></h3>
+<p>&nbsp;</p>
+<p>Requires B0 (models + session for that day) or any prepared session.</p>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;exit&quot;,
+  &quot;datetime&quot;: &quot;2026-08-19 10:10:00&quot;,
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;spot_close&quot;: 24093.65,
+  &quot;vix_close&quot;: 11.49,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23600.0,
+      &quot;option_close&quot;: 31.75
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;http_status&quot;: 400,
+  &quot;error&quot;: &quot;trade_date 2026-08-19 is outside loaded model OOT week 2026-08-10 (valid 2026-08-10 .. 2026-08-14). POST /models/load with model_upload=true and week=\&quot;2026-08-17\&quot; (or asof=\&quot;2026-08-19\&quot;) then re-run /session/prepare.&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Fixture: <code>_postman_edge_exit_no_entry_details.json</code>.</p>
+<p>&nbsp;</p>
+<h3>D7 - already in trade</h3>
+<p>&nbsp;</p>
+<p>After <b>B1</b> (open PE10), send <b>B1</b> again (same full entry body).</p>
+<p>&nbsp;</p>
+<p><b>Expected:</b> <code>action=no_entry</code>, <code>reason=already_in_trade</code> (includes current <code>entry_details</code>).</p>
+<p>&nbsp;</p>
+<h3>D8 - AND-gate not met (fresh day, budget still open)</h3>
+<p>&nbsp;</p>
+<pre>POST /models/load</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;model_upload&quot;: true,
+  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
+  &quot;week&quot;: &quot;2026-08-10&quot;
+}</pre>
+<p>&nbsp;</p>
+<pre>POST /session/reset</pre>
+<p>&nbsp;</p>
+<pre>{
+  &quot;trade_date&quot;: &quot;2026-08-12&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;
+}</pre>
+<p>&nbsp;</p>
+<pre>POST /decide</pre>
+<p>&nbsp;</p>
+<p><b>Input</b></p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;use_joined_features&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;spot_close&quot;: 24296.75,
+  &quot;spot_high&quot;: 24300.75,
+  &quot;spot_low&quot;: 24293.35,
+  &quot;vix_close&quot;: 11.99,
+  &quot;wings&quot;: [
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 255.6,
+      &quot;iv&quot;: 0.11465271208873792,
+      &quot;abs_delta&quot;: 0.5676755992671482,
+      &quot;vega&quot;: 1815.0043449291543,
+      &quot;gamma&quot;: 0.0007429149223846478,
+      &quot;oi&quot;: 1181830.0,
+      &quot;volume&quot;: 21905.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24350.0,
+      &quot;option_close&quot;: 225.6,
+      &quot;iv&quot;: 0.11297675785382691,
+      &quot;abs_delta&quot;: 0.5306500616134439,
+      &quot;vega&quot;: 1836.127917713211,
+      &quot;gamma&quot;: 0.0007627102302540105,
+      &quot;oi&quot;: 211120.0,
+      &quot;volume&quot;: 8645.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24400.0,
+      &quot;option_close&quot;: 198.0,
+      &quot;iv&quot;: 0.11159817791854039,
+      &quot;abs_delta&quot;: 0.4923579603476314,
+      &quot;vega&quot;: 1841.22771254778,
+      &quot;gamma&quot;: 0.0007742766174953819,
+      &quot;oi&quot;: 1619345.0,
+      &quot;volume&quot;: 32175.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24450.0,
+      &quot;option_close&quot;: 173.8,
+      &quot;iv&quot;: 0.11102468185438646,
+      &quot;abs_delta&quot;: 0.4536625239603991,
+      &quot;vega&quot;: 1829.1292932932943,
+      &quot;gamma&quot;: 0.0007731621992088347,
+      &quot;oi&quot;: 290355.0,
+      &quot;volume&quot;: 11570.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24500.0,
+      &quot;option_close&quot;: 151.65,
+      &quot;iv&quot;: 0.11051731619590953,
+      &quot;abs_delta&quot;: 0.41514144814718024,
+      &quot;vega&quot;: 1799.7459690393566,
+      &quot;gamma&quot;: 0.0007642344743668849,
+      &quot;oi&quot;: 6852625.0,
+      &quot;volume&quot;: 67600.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24550.0,
+      &quot;option_close&quot;: 130.05,
+      &quot;iv&quot;: 0.10923081452638286,
+      &quot;abs_delta&quot;: 0.3762484326589274,
+      &quot;vega&quot;: 1752.237700576846,
+      &quot;gamma&quot;: 0.0007528242379010807,
+      &quot;oi&quot;: 442780.0,
+      &quot;volume&quot;: 11765.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24600.0,
+      &quot;option_close&quot;: 111.7,
+      &quot;iv&quot;: 0.10869422211888256,
+      &quot;abs_delta&quot;: 0.3388764067829384,
+      &quot;vega&quot;: 1689.2469496454912,
+      &quot;gamma&quot;: 0.0007293440253676371,
+      &quot;oi&quot;: 2908685.0,
+      &quot;volume&quot;: 17420.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 24650.0,
+      &quot;option_close&quot;: 94.95,
+      &quot;iv&quot;: 0.10800111448371548,
+      &quot;abs_delta&quot;: 0.30247855801561957,
+      &quot;vega&quot;: 1610.9500736279438,
+      &quot;gamma&quot;: 0.0007000024967602826,
+      &quot;oi&quot;: 724165.0,
+      &quot;volume&quot;: 8385.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 24700.0,
+      &quot;option_close&quot;: 80.15,
+      &quot;iv&quot;: 0.10739686740727103,
+      &quot;abs_delta&quot;: 0.2677538156120406,
+      &quot;vega&quot;: 1519.9102125828763,
+      &quot;gamma&quot;: 0.0006641590033806314,
+      &quot;oi&quot;: 1978535.0,
+      &quot;volume&quot;: 22880.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 24750.0,
+      &quot;option_close&quot;: 67.25,
+      &quot;iv&quot;: 0.10691924753645306,
+      &quot;abs_delta&quot;: 0.23513765124832026,
+      &quot;vega&quot;: 1418.9988097785854,
+      &quot;gamma&quot;: 0.0006228333837443471,
+      &quot;oi&quot;: 342160.0,
+      &quot;volume&quot;: 12220.0
+    },
+    {
+      &quot;side&quot;: &quot;CE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 24800.0,
+      &quot;option_close&quot;: 56.15,
+      &quot;iv&quot;: 0.10659524966208812,
+      &quot;abs_delta&quot;: 0.20498673838399967,
+      &quot;vega&quot;: 1311.5075325865755,
+      &quot;gamma&quot;: 0.0005774025310424883,
+      &quot;oi&quot;: 2845375.0,
+      &quot;volume&quot;: 30615.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 0,
+      &quot;strike&quot;: 24300.0,
+      &quot;option_close&quot;: 165.3,
+      &quot;iv&quot;: 0.11134840606287863,
+      &quot;abs_delta&quot;: 0.4305866376149058,
+      &quot;vega&quot;: 1813.6192349232247,
+      &quot;gamma&quot;: 0.0007643774277447149,
+      &quot;oi&quot;: 2160275.0,
+      &quot;volume&quot;: 38350.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 1,
+      &quot;strike&quot;: 24250.0,
+      &quot;option_close&quot;: 146.15,
+      &quot;iv&quot;: 0.11234338976938965,
+      &quot;abs_delta&quot;: 0.39357175701478553,
+      &quot;vega&quot;: 1775.638724435722,
+      &quot;gamma&quot;: 0.00074174192857326,
+      &quot;oi&quot;: 311675.0,
+      &quot;volume&quot;: 5200.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 2,
+      &quot;strike&quot;: 24200.0,
+      &quot;option_close&quot;: 128.35,
+      &quot;iv&quot;: 0.11309496062508753,
+      &quot;abs_delta&quot;: 0.3577692933533563,
+      &quot;vega&quot;: 1723.2503932826417,
+      &quot;gamma&quot;: 0.0007150738192638968,
+      &quot;oi&quot;: 2729155.0,
+      &quot;volume&quot;: 35490.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 3,
+      &quot;strike&quot;: 24150.0,
+      &quot;option_close&quot;: 112.0,
+      &quot;iv&quot;: 0.11368883030920435,
+      &quot;abs_delta&quot;: 0.32333589085941283,
+      &quot;vega&quot;: 1657.905514380628,
+      &quot;gamma&quot;: 0.0006843648933059907,
+      &quot;oi&quot;: 265070.0,
+      &quot;volume&quot;: 4095.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 4,
+      &quot;strike&quot;: 24100.0,
+      &quot;option_close&quot;: 98.5,
+      &quot;iv&quot;: 0.11504345941557922,
+      &quot;abs_delta&quot;: 0.29182135684875066,
+      &quot;vega&quot;: 1584.7470702813057,
+      &quot;gamma&quot;: 0.0006464631439212702,
+      &quot;oi&quot;: 2345200.0,
+      &quot;volume&quot;: 30680.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 5,
+      &quot;strike&quot;: 24050.0,
+      &quot;option_close&quot;: 86.1,
+      &quot;iv&quot;: 0.11618094075274565,
+      &quot;abs_delta&quot;: 0.26205916672218454,
+      &quot;vega&quot;: 1503.3939889987223,
+      &quot;gamma&quot;: 0.000607272571357139,
+      &quot;oi&quot;: 230230.0,
+      &quot;volume&quot;: 5915.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;option_close&quot;: 74.1,
+      &quot;iv&quot;: 0.1166461853812118,
+      &quot;abs_delta&quot;: 0.23316403345529357,
+      &quot;vega&quot;: 1412.3914839068025,
+      &quot;gamma&quot;: 0.0005682380280536534,
+      &quot;oi&quot;: 8965125.0,
+      &quot;volume&quot;: 53040.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 7,
+      &quot;strike&quot;: 23950.0,
+      &quot;option_close&quot;: 65.05,
+      &quot;iv&quot;: 0.11830994413815106,
+      &quot;abs_delta&quot;: 0.20859163739733555,
+      &quot;vega&quot;: 1325.1132278704595,
+      &quot;gamma&quot;: 0.0005256267815372187,
+      &quot;oi&quot;: 233415.0,
+      &quot;volume&quot;: 4810.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;option_close&quot;: 55.6,
+      &quot;iv&quot;: 0.11880475617715013,
+      &quot;abs_delta&quot;: 0.18389505128663286,
+      &quot;vega&quot;: 1227.5955112716915,
+      &quot;gamma&quot;: 0.0004849167765002625,
+      &quot;oi&quot;: 878670.0,
+      &quot;volume&quot;: 10530.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 9,
+      &quot;strike&quot;: 23850.0,
+      &quot;option_close&quot;: 47.85,
+      &quot;iv&quot;: 0.11978275551647583,
+      &quot;abs_delta&quot;: 0.16219497185962217,
+      &quot;vega&quot;: 1133.1868226020254,
+      &quot;gamma&quot;: 0.0004439693215538756,
+      &quot;oi&quot;: 394355.0,
+      &quot;volume&quot;: 5395.0
+    },
+    {
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 10,
+      &quot;strike&quot;: 23800.0,
+      &quot;option_close&quot;: 41.75,
+      &quot;iv&quot;: 0.12142262908403122,
+      &quot;abs_delta&quot;: 0.14378918001367913,
+      &quot;vega&quot;: 1046.1891065813033,
+      &quot;gamma&quot;: 0.000404348937823229,
+      &quot;oi&quot;: 2012595.0,
+      &quot;volume&quot;: 57200.0
+    }
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p><b>Output</b> (live run)</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;http_ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
+  &quot;mode&quot;: &quot;entry&quot;,
+  &quot;feature_source&quot;: &quot;joined_cache&quot;,
+  &quot;entries_today&quot;: 0,
+  &quot;entries_remaining&quot;: 2,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;result&quot;: {
+    &quot;action&quot;: &quot;no_entry&quot;,
+    &quot;entries_remaining&quot;: 2,
+    &quot;entries_today&quot;: 0,
+    &quot;max_entries_per_day&quot;: 2,
+    &quot;n_candidates&quot;: 19,
+    &quot;reason&quot;: &quot;andgate_not_met&quot;,
+    &quot;week&quot;: &quot;2026-08-10&quot;
+  }
+}</pre>
+<p>&nbsp;</p>
+<h3>D9 - hold then continue to TP</h3>
+<p>&nbsp;</p>
+<p>After B1 + B2 (<code>hold</code>), send B3 - trade stays open through hold marks until TP/rev/15m.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Backtest parity check</h2>
+<p>&nbsp;</p>
+<p>Compared against</p>
+<p><code>data/backtests/v1/nifty/one_leg_buy_next_andgate_0945_1400_10_15_20_30m_rolling_2022_2026_tuned_dsp005_tp6_rev005_max2_cd15/trade_sheet_all_latest.csv</code></p>
+<p>(same notebook lock: thr 0.60/0.70, dsp0.05, TP6, rev0.05, max2, <b>cd15</b>).</p>
+<p>&nbsp;</p>
+<h3>Important lag-1 difference</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th></th>
+<th>Backtest</th>
+<th>Live API /decide</th>
+</tr>
+<tr>
+<td>Signal minute</td>
+<td>signal_bar</td>
+<td>request datetime</td>
+</tr>
+<tr>
+<td>Fill minute</td>
+<td>next minute (entry_clock)</td>
+<td>currently same as request datetime</td>
+</tr>
+<tr>
+<td>entry_premium</td>
+<td>option close at fill</td>
+<td>option close at signal bar</td>
+</tr>
+<tr>
+<td>Hold / cooldown clock</td>
+<td>from fill / exit+15m vs fill</td>
+<td>from API entry_ts / exit+15m vs signal</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>API enter responses already note: <code>lag-1: treat this bar as SIGNAL; fill next minute</code>.</p>
+<p><b>Wing selection (side / wing_k / strike) and model preds match the backtest signal bar</b> when the API is allowed to enter.</p>
+<p>Premiums/returns and sometimes 2nd-entry timing differ until fill/cooldown use T+1.</p>
+<p>&nbsp;</p>
+<h3>Extended examples (more days)</h3>
+<p>&nbsp;</p>
+<p>Extended live run (<code>_parity_more_examples.json</code>): compared=14, wing_match=10, pred_match=10, exit_reason_match=7.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Date</th>
+<th>i</th>
+<th>BT signal</th>
+<th>BT side/wing/strike</th>
+<th>API match wing</th>
+<th>preds</th>
+<th>exit_reason BT -&gt; API</th>
+<th>fill_return~BT</th>
+</tr>
+<tr>
+<td>2026-05-18</td>
+<td>1</td>
+<td>10:37</td>
+<td>CE/5/23700</td>
+<td>YES</td>
+<td>YES</td>
+<td>rev_spot -&gt; rev_spot</td>
+<td>NO</td>
+</tr>
+<tr>
+<td>2026-05-21</td>
+<td>1</td>
+<td>11:25</td>
+<td>PE/8/23300</td>
+<td>YES</td>
+<td>YES</td>
+<td>rev_spot -&gt; rev_spot</td>
+<td>NO</td>
+</tr>
+<tr>
+<td>2026-05-21</td>
+<td>2</td>
+<td>11:42</td>
+<td>-</td>
+<td>FAIL</td>
+<td>-</td>
+<td>API did not enter: http=200 result={&#x27;action&#x27;: &#x27;no_entry&#x27;, &#x27;c</td>
+<td>-</td>
+</tr>
+<tr>
+<td>2026-06-09</td>
+<td>1</td>
+<td>10:42</td>
+<td>PE/5/22900</td>
+<td>YES</td>
+<td>YES</td>
+<td>take_profit -&gt; take_profit</td>
+<td>YES</td>
+</tr>
+<tr>
+<td>2026-06-09</td>
+<td>2</td>
+<td>11:04</td>
+<td>PE/5/22900</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m -&gt; hold_15m</td>
+<td>YES</td>
+</tr>
+<tr>
+<td>2026-06-12</td>
+<td>1</td>
+<td>11:08</td>
+<td>PE/6/23050</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m_feat -&gt; hold_15m</td>
+<td>NO</td>
+</tr>
+<tr>
+<td>2026-06-12</td>
+<td>2</td>
+<td>11:38</td>
+<td>-</td>
+<td>FAIL</td>
+<td>-</td>
+<td>API did not enter: http=200 result={&#x27;action&#x27;: &#x27;no_entry&#x27;, &#x27;c</td>
+<td>-</td>
+</tr>
+<tr>
+<td>2026-07-21</td>
+<td>1</td>
+<td>12:31</td>
+<td>PE/3/24000</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m -&gt; hold_15m</td>
+<td>YES</td>
+</tr>
+<tr>
+<td>2026-07-21</td>
+<td>2</td>
+<td>13:04</td>
+<td>PE/7/23800</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m -&gt; rev_spot</td>
+<td>YES</td>
+</tr>
+<tr>
+<td>2026-07-22</td>
+<td>1</td>
+<td>10:51</td>
+<td>-</td>
+<td>FAIL</td>
+<td>-</td>
+<td>incomplete wings at 2026-07-22 10:51:00: 21</td>
+<td>-</td>
+</tr>
+<tr>
+<td>2026-07-24</td>
+<td>1</td>
+<td>13:03</td>
+<td>CE/4/24000</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m -&gt; hold_15m</td>
+<td>YES</td>
+</tr>
+<tr>
+<td>2026-08-19</td>
+<td>1</td>
+<td>09:49</td>
+<td>PE/10/23600</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m -&gt; hold_15m</td>
+<td>YES</td>
+</tr>
+<tr>
+<td>2026-08-19</td>
+<td>2</td>
+<td>10:19</td>
+<td>-</td>
+<td>FAIL</td>
+<td>-</td>
+<td>API did not enter: http=200 result={&#x27;action&#x27;: &#x27;no_entry&#x27;, &#x27;c</td>
+<td>-</td>
+</tr>
+<tr>
+<td>2026-08-20</td>
+<td>1</td>
+<td>13:59</td>
+<td>CE/6/24550</td>
+<td>YES</td>
+<td>YES</td>
+<td>hold_15m -&gt; None</td>
+<td>YES</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Highlights from this run</b></p>
+<li><b>Wing + preds:</b> matched on every successful API enter (e.g. 2026-06-09 PE5 twice, 2026-07-21 PE3/PE7, 2026-07-24 CE4, 2026-08-19 PE10, 2026-08-20 CE6, 2026-05-18 CE5, 2026-05-21 PE8).</li>
+<li><b>Full match examples (wing + preds + exit_reason + fill-premium return):</b> 2026-06-09 both entries; 2026-07-21 entry1; 2026-07-24; 2026-08-19 entry1.</li>
+<li><b>2nd-entry cooldown misses:</b> e.g. 2026-08-19 i=2 signal 10:19 blocked by API (<code>free_at</code> 10:20) while BT allows fill at 10:20 (<code>fill &lt; free_at</code> is false at equality). Same pattern on 2026-05-21 i=2 / 2026-06-12 i=2.</li>
+<li><b>Exit reason diffs from lag-1 entry_spot/premium:</b> 2026-07-21 i=2 BT <code>hold_15m</code> vs API <code>rev_spot</code>.</li>
+<li><b>BT-only reason label:</b> 2026-06-12 <code>hold_15m_feat</code> vs API <code>hold_15m</code>.</li>
+<li><b>Feed window:</b> 2026-08-20 exit 14:15 may be outside API feed end (14:00) so exit call fails.</li>
+<p>&nbsp;</p>
+<p>Raw JSON: <code>_parity_more_examples.json</code> (regen: <code>python _parity_more_examples.py</code>).</p>
+<p>&nbsp;</p>
+<h3>2026-08-12 - matches wing selection</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th></th>
+<th>Backtest trade 1</th>
+<th>API A1 @ 11:05</th>
+<th>Backtest trade 2</th>
+<th>API A3 @ 13:43</th>
+</tr>
+<tr>
+<td>signal</td>
+<td>11:05</td>
+<td>11:05</td>
+<td>13:43</td>
+<td>13:43</td>
+</tr>
+<tr>
+<td>fill (BT)</td>
+<td>11:06</td>
+<td>(API uses 11:05)</td>
+<td>13:44</td>
+<td>(API uses 13:43)</td>
+</tr>
+<tr>
+<td>side / wing / strike</td>
+<td>PE / 6 / 24000</td>
+<td>PE / 6 / 24000</td>
+<td>PE / 8 / 23900</td>
+<td>PE / 8 / 23900</td>
+</tr>
+<tr>
+<td>entry_premium</td>
+<td>72.6 (fill)</td>
+<td>74.1 (signal)</td>
+<td>53.6 (fill)</td>
+<td>53.8 (signal)</td>
+</tr>
+<tr>
+<td>exit</td>
+<td>11:21 @ 70.85 hold_15m</td>
+<td>11:21 @ 70.85 hold_15m</td>
+<td>13:59 @ 53.90 hold_15m</td>
+<td>13:59 @ 53.90 hold_15m</td>
+</tr>
+<tr>
+<td>side/wing/strike match</td>
+<td></td>
+<td>YES</td>
+<td></td>
+<td>YES</td>
+</tr>
+<tr>
+<td>pred_p_* match signal</td>
+<td></td>
+<td>YES</td>
+<td></td>
+<td>YES</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<pre>[
+  {
+    &quot;trade_date&quot;: &quot;2026-08-12&quot;,
+    &quot;backtest_entry_i&quot;: 1,
+    &quot;backtest&quot;: {
+      &quot;signal_bar&quot;: &quot;11:05&quot;,
+      &quot;entry_clock&quot;: &quot;11:06&quot;,
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6.0,
+      &quot;strike&quot;: 24000.0,
+      &quot;entry_premium&quot;: 72.6,
+      &quot;exit_clock&quot;: &quot;11:21&quot;,
+      &quot;exit_premium&quot;: 70.85,
+      &quot;exit_reason&quot;: &quot;hold_15m&quot;,
+      &quot;exit_return_pct&quot;: -3.381508435782492,
+      &quot;rank_score&quot;: 0.6485692683058717,
+      &quot;pred&quot;: {
+        &quot;10m&quot;: 0.63099960457732,
+        &quot;15m&quot;: 0.6036873224542799,
+        &quot;20m&quot;: 0.614595792361673,
+        &quot;30m&quot;: 0.7449943538302136
+      }
+    },
+    &quot;api_call_datetime&quot;: &quot;2026-08-12 11:05:00&quot;,
+    &quot;api&quot;: {
+      &quot;action&quot;: &quot;enter&quot;,
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 6,
+      &quot;strike&quot;: 24000.0,
+      &quot;entry_premium&quot;: 74.1,
+      &quot;entry_ts&quot;: &quot;2026-08-12 11:05:00&quot;,
+      &quot;rank_score&quot;: 0.6485692683058717,
+      &quot;pred&quot;: {
+        &quot;10m&quot;: 0.63099960457732,
+        &quot;15m&quot;: 0.6036873224542799,
+        &quot;20m&quot;: 0.614595792361673,
+        &quot;30m&quot;: 0.7449943538302136
+      }
+    },
+    &quot;match_side_wing_strike&quot;: true,
+    &quot;note&quot;: &quot;Backtest fills next minute after signal_bar (lag-1). API /decide datetime is treated as signal+entry_ts with signal-bar option_close as entry_premium, so premiums/returns can differ while side/wing/strike should match signal_bar.&quot;
+  },
+  {
+    &quot;trade_date&quot;: &quot;2026-08-12&quot;,
+    &quot;backtest_entry_i&quot;: 2,
+    &quot;backtest&quot;: {
+      &quot;signal_bar&quot;: &quot;13:43&quot;,
+      &quot;entry_clock&quot;: &quot;13:44&quot;,
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8.0,
+      &quot;strike&quot;: 23900.0,
+      &quot;entry_premium&quot;: 53.6,
+      &quot;exit_clock&quot;: &quot;13:59&quot;,
+      &quot;exit_premium&quot;: 53.9,
+      &quot;exit_reason&quot;: &quot;hold_15m&quot;,
+      &quot;exit_return_pct&quot;: -0.4408925521645452,
+      &quot;rank_score&quot;: 0.6885744618849345,
+      &quot;pred&quot;: {
+        &quot;10m&quot;: 0.6487967104844106,
+        &quot;15m&quot;: 0.6924151903670216,
+        &quot;20m&quot;: 0.705765818869696,
+        &quot;30m&quot;: 0.7073201278186099
+      }
+    },
+    &quot;api_call_datetime&quot;: &quot;2026-08-12 13:43:00&quot;,
+    &quot;api&quot;: {
+      &quot;action&quot;: &quot;enter&quot;,
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;wing_k&quot;: 8,
+      &quot;strike&quot;: 23900.0,
+      &quot;entry_premium&quot;: 53.8,
+      &quot;entry_ts&quot;: &quot;2026-08-12 13:43:00&quot;,
+      &quot;rank_score&quot;: 0.6885744618849345,
+      &quot;pred&quot;: {
+        &quot;10m&quot;: 0.6487967104844106,
+        &quot;15m&quot;: 0.6924151903670216,
+        &quot;20m&quot;: 0.705765818869696,
+        &quot;30m&quot;: 0.7073201278186099
+      }
+    },
+    &quot;match_side_wing_strike&quot;: true,
+    &quot;note&quot;: &quot;Backtest fills next minute after signal_bar (lag-1). API /decide datetime is treated as signal+entry_ts with signal-bar option_close as entry_premium, so premiums/returns can differ while side/wing/strike should match signal_bar.&quot;
+  }
+]</pre>
+<p>&nbsp;</p>
+<h3>2026-08-19 - aligned signal 09:49</h3>
+<p>&nbsp;</p>
+<pre>{
+  &quot;B_signal_0949&quot;: {
+    &quot;ok&quot;: true,
+    &quot;http_ok&quot;: true,
+    &quot;datetime&quot;: &quot;2026-08-19 09:49:00&quot;,
+    &quot;mode&quot;: &quot;entry&quot;,
+    &quot;feature_source&quot;: &quot;joined_cache&quot;,
+    &quot;entries_today&quot;: 1,
+    &quot;entries_remaining&quot;: 1,
+    &quot;max_entries_per_day&quot;: 2,
+    &quot;result&quot;: {
+      &quot;action&quot;: &quot;enter&quot;,
+      &quot;d_spot_pct_0916&quot;: -0.06760554015636444,
+      &quot;entries_remaining&quot;: 1,
+      &quot;entries_today&quot;: 1,
+      &quot;entry_details&quot;: {
+        &quot;entry_i&quot;: 1,
+        &quot;entry_premium&quot;: 31.2,
+        &quot;entry_spot&quot;: 24094.15,
+        &quot;entry_ts&quot;: &quot;2026-08-19 09:49:00&quot;,
+        &quot;expiry&quot;: &quot;2026-09-01&quot;,
+        &quot;side&quot;: &quot;PE&quot;,
+        &quot;strike&quot;: 23600.0,
+        &quot;wing_k&quot;: 10
+      },
+      &quot;entry_i&quot;: 1,
+      &quot;entry_premium&quot;: 31.2,
+      &quot;entry_spot&quot;: 24094.15,
+      &quot;entry_ts&quot;: &quot;2026-08-19 09:49:00&quot;,
+      &quot;expiry&quot;: &quot;2026-09-01&quot;,
+      &quot;max_entries_per_day&quot;: 2,
+      &quot;note&quot;: &quot;lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.&quot;,
+      &quot;pred&quot;: {
+        &quot;10m&quot;: 0.6425074629147144,
+        &quot;15m&quot;: 0.6260038501160963,
+        &quot;20m&quot;: 0.6608538955054151,
+        &quot;30m&quot;: 0.7585617400180656
+      },
+      &quot;rank_score&quot;: 0.6719817371385729,
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;strike&quot;: 23600.0,
+      &quot;thr&quot;: {
+        &quot;10m&quot;: 0.6,
+        &quot;15m&quot;: 0.6,
+        &quot;20m&quot;: 0.6,
+        &quot;30m&quot;: 0.7
+      },
+      &quot;week&quot;: &quot;2026-08-17&quot;,
+      &quot;wing_k&quot;: 10
+    },
+    &quot;entry_details&quot;: {
+      &quot;entry_i&quot;: 1,
+      &quot;entry_premium&quot;: 31.2,
+      &quot;entry_spot&quot;: 24094.15,
+      &quot;entry_ts&quot;: &quot;2026-08-19 09:49:00&quot;,
+      &quot;expiry&quot;: &quot;2026-09-01&quot;,
+      &quot;side&quot;: &quot;PE&quot;,
+      &quot;strike&quot;: 23600.0,
+      &quot;wing_k&quot;: 10
+    }
+  },
+  &quot;backtest_trade_1_signal&quot;: &quot;09:49&quot;,
+  &quot;match_side_wing_strike&quot;: true,
+  &quot;backtest&quot;: {
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;wing_k&quot;: 10.0,
+    &quot;strike&quot;: 23600.0,
+    &quot;entry_premium_fill&quot;: 30.3
+  },
+  &quot;api&quot;: {
+    &quot;side&quot;: &quot;PE&quot;,
+    &quot;wing_k&quot;: 10,
+    &quot;strike&quot;: 23600.0,
+    &quot;entry_premium_signal_bar&quot;: 31.2
+  }
+}</pre>
+<p>&nbsp;</p>
+<p>Scenario B (enter @ 10:05 then TP) is a <b>mechanics demo</b>, not the BT day path:</p>
+<p>&nbsp;</p>
+<pre>Backtest first trade signals 09:49 / fills 09:50 PE10, exits hold_15m at 10:05. API Scenario B starts flat at 10:05 and can enter PE10 then — that is a demo path for take_profit mechanics, not the same session state as the backtest day path. For parity use signal bars 09:49 and 10:19 after respecting open trade + cooldown.</pre>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Quick checklist</h2>
+<p>&nbsp;</p>
+<li>[ ] A5 -&gt; <code>max_entries_reached</code></li>
+<li>[ ] B3 -&gt; <code>take_profit</code> and <code>premium_return_pct &gt; 0</code></li>
+<li>[ ] B-alt -&gt; <code>hold_15m</code> and <code>premium_return_pct &gt; 0</code></li>
+<li>[ ] C1 -&gt; <code>in_cooldown_period</code> with <code>free_at</code> / <code>minutes_remaining</code></li>
+<li>[ ] C2 -&gt; after <code>free_at</code>, reason is <b>not</b> <code>in_cooldown_period</code></li>
+<li>[ ] B2 -&gt; <code>hold</code></li>
+<li>[ ] D1-D6 -&gt; 400 validation errors</li>
+<li>[ ] D7 -&gt; <code>already_in_trade</code></li>
+<li>[ ] D8 -&gt; <code>andgate_not_met</code></li>
+<li>[ ] Aug-12 side/wing/strike matches backtest signal bars</li>
+<li>[ ] Aug-19 09:49 side/wing/strike matches backtest</li>
+<li>[ ] Extended parity table: wing/pred matches on successful enters</li>
+<p>&nbsp;</p>
+<p><b>Automated:</b> with <code>python app.py</code> running:</p>
+<p>&nbsp;</p>
+<pre>python _run_scenario_tests.py</pre>
+<p>&nbsp;</p>
+<p>Writes <code>_scenario_test_results.json</code> (A max-entries, B take-profit, C cooldown, D edges). Latest live run: <b>16/16 passed</b>.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>Fixture index</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>File</th>
+<th>Use</th>
+</tr>
+<tr>
+<td>_run_scenario_tests.py</td>
+<td>automated A/B/C/D live suite</td>
+</tr>
+<tr>
+<td>_scenario_test_results.json</td>
+<td>last automated pass/fail report</td>
+</tr>
+<tr>
+<td>_postman_real_enter.json</td>
+<td>A1</td>
+</tr>
+<tr>
+<td>_postman_scenario_a_exit1.json</td>
+<td>A2</td>
+</tr>
+<tr>
+<td>_postman_real_enter2.json</td>
+<td>A3</td>
+</tr>
+<tr>
+<td>_postman_scenario_a_exit2.json</td>
+<td>A4</td>
+</tr>
+<tr>
+<td>_postman_third_entry_fail.json</td>
+<td>A5 / D8</td>
+</tr>
+<tr>
+<td>_postman_positive_tp_entry.json</td>
+<td>B1</td>
+</tr>
+<tr>
+<td>_postman_hold.json</td>
+<td>B2</td>
+</tr>
+<tr>
+<td>_postman_positive_tp_exit.json</td>
+<td>B3</td>
+</tr>
+<tr>
+<td>_postman_positive_hold_entry.json</td>
+<td>B-alt enter</td>
+</tr>
+<tr>
+<td>_postman_positive_hold_exit.json</td>
+<td>B-alt exit (+1.86%)</td>
+</tr>
+<tr>
+<td>_postman_cooldown_entry.json</td>
+<td>C1</td>
+</tr>
+<tr>
+<td>_postman_parity_20260819_0949_entry.json</td>
+<td>Aug-19 BT signal parity</td>
+</tr>
+<tr>
+<td>_postman_edge_outside_window.json</td>
+<td>D3</td>
+</tr>
+<tr>
+<td>_postman_edge_missing_wings.json</td>
+<td>D4</td>
+</tr>
+<tr>
+<td>_postman_edge_missing_oi_volume.json</td>
+<td>D5</td>
+</tr>
+<tr>
+<td>_postman_edge_exit_no_entry_details.json</td>
+<td>D6</td>
+</tr>
+<tr>
+<td>_api_scenario_outputs.json</td>
+<td>captured live outputs + parity</td>
+</tr>
+<tr>
+<td>_parity_more_examples.json</td>
+<td>extended BT vs API comparison</td>
+</tr>
+<tr>
+<td>_postman_feed_minute.json</td>
+<td>POST /feed/minute full body</td>
+</tr>
+</table>
+</body></html>

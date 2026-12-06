@@ -1,0 +1,87 @@
+{
+  "ok": true,
+  "n_pass": 16,
+  "n_fail": 0,
+  "results": [
+    {
+      "scenario": "health",
+      "pass": true,
+      "detail": "prediction_data_mode=None oot=2026-08-17"
+    },
+    {
+      "scenario": "A0_load",
+      "pass": true,
+      "detail": "week=2026-08-10 mode=None"
+    },
+    {
+      "scenario": "A1_enter",
+      "pass": true,
+      "detail": "action=enter entries=1 wing=('PE', 6)"
+    },
+    {
+      "scenario": "A2_exit",
+      "pass": true,
+      "detail": "action=exit reason=hold_15m entries=1"
+    },
+    {
+      "scenario": "A3_enter2",
+      "pass": true,
+      "detail": "action=enter entries=2 remaining=0"
+    },
+    {
+      "scenario": "A4_exit2",
+      "pass": true,
+      "detail": "action=exit reason=hold_15m entries=2"
+    },
+    {
+      "scenario": "A5_third_blocked",
+      "pass": true,
+      "detail": "action=no_entry reason=max_entries_reached remaining=0"
+    },
+    {
+      "scenario": "B1_enter",
+      "pass": true,
+      "detail": "action=enter entries=1 details=('PE', 10, 31.4)"
+    },
+    {
+      "scenario": "B2_take_profit",
+      "pass": true,
+      "detail": "action=exit reason=take_profit ret=None"
+    },
+    {
+      "scenario": "C1_cooldown",
+      "pass": true,
+      "detail": "action=no_entry reason=in_cooldown_period free_at=2026-08-19 10:35:00 mins_left=10 msg=in cooldown period \u2014 next entry allowed at 2026-08-19 10:35:00 (15m after last exit; 10m remaining)"
+    },
+    {
+      "scenario": "C2_after_cooldown",
+      "pass": true,
+      "detail": "action=no_entry reason=andgate_not_met (cooldown cleared)"
+    },
+    {
+      "scenario": "D1_no_prepare",
+      "pass": true,
+      "detail": "http=400 error=session prepared for 2026-08-12, but decide datetime is 2026-08-11. POST /session/prepare for 2026-08-11 first"
+    },
+    {
+      "scenario": "D2_outside_window",
+      "pass": true,
+      "detail": "http=400 action=None reason=None error=datetime time 14:05:00 outside API window 09:45\u201314:00"
+    },
+    {
+      "scenario": "D3_missing_wings",
+      "pass": true,
+      "detail": "http=400 error=\"wings[0] missing 'iv'\""
+    },
+    {
+      "scenario": "D4_already_in_trade",
+      "pass": true,
+      "detail": "first=enter second=no_entry reason=already_in_trade"
+    },
+    {
+      "scenario": "D5_hold",
+      "pass": true,
+      "detail": "action=hold reason=None"
+    }
+  ]
+}

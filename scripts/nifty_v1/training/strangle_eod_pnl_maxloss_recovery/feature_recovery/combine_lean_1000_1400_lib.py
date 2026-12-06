@@ -317,7 +317,7 @@ def vix_feat_path(repo: Path) -> Path:
 
 
 def target_eod_dir(repo: Path) -> Path:
-    return repo / "data" / "features" / "v1" / "nifty" / "target_variable_strangle_pnl_eod_maxloss"
+    return repo / "data" / "features" / "v1" / "nifty" / "target_variable_strangle_pnl_eod_maxloss_0945_1400"
 
 
 def option_processed_path(repo: Path, year: int) -> Path:
@@ -356,18 +356,22 @@ def load_spot_vix(repo: Path) -> pd.DataFrame:
     keep_spot = ["Datetime"] + [c for c in ("RV_1d", "RV_1h", "RV_15m", "RV_5m") if c in spot.columns]
     spot = spot[keep_spot]
 
-    candidates = [
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2021_2022.parquet",
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2023_present.parquet",
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2026_present.parquet",
-    ]
+    vix_dir = repo / "data" / "raw_data" / "india_vix"
+    # Prefer every INDIA_VIX*.parquet (oldest→newest by mtime); later files win on overlap.
+    # Also keep known stems + CSV fallbacks for older layouts.
+    candidates: list[Path] = []
+    if vix_dir.is_dir():
+        candidates.extend(sorted(vix_dir.glob("INDIA_VIX*.parquet"), key=lambda p: p.stat().st_mtime))
     for stem in ("INDIA_VIX_1m_2021_2022", "INDIA_VIX_1m_2023_present", "INDIA_VIX_1m_2026_present"):
-        pq_fp = repo / "data" / "raw_data" / "india_vix" / f"{stem}.parquet"
-        csv = repo / "data" / "raw_data" / "india_vix" / f"{stem}.csv"
-        if not pq_fp.exists() and csv.exists():
+        pq = vix_dir / f"{stem}.parquet"
+        csv = vix_dir / f"{stem}.csv"
+        if pq.exists() and pq not in candidates:
+            candidates.append(pq)
+        if (not pq.exists()) and csv.exists() and csv not in candidates:
             candidates.append(csv)
     if not any(p.exists() for p in candidates):
         candidates.append(vix_feat_path(repo))
+
     frames: list[pd.DataFrame] = []
     used: list[str] = []
     for fp in candidates:
@@ -392,8 +396,9 @@ def load_spot_vix(repo: Path) -> pd.DataFrame:
         used.append(fp.name)
 
     if not frames:
-        raise FileNotFoundError("India VIX not found")
+        raise FileNotFoundError(f"India VIX not found under {vix_dir}")
 
+    # Later files win on overlapping timestamps (newest path order / name order)
     vix = (
         pd.concat(frames, ignore_index=True)
         .sort_values("Datetime")
@@ -405,13 +410,12 @@ def load_spot_vix(repo: Path) -> pd.DataFrame:
         "Datetime", keep="last"
     )
 
-
 def load_wing_daily_eod(repo: Path, years: Iterable[int]) -> pd.DataFrame:
     frames = []
     tdir = target_eod_dir(repo)
     for y in years:
         for q in (1, 2, 3, 4):
-            fp = tdir / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_{y}_Q{q}_1m.parquet"
+            fp = tdir / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_0945_1400_{y}_Q{q}_1m.parquet"
             if not fp.exists():
                 continue
             df = pd.read_parquet(fp, columns=["Datetime", "TradeDate", "wing_k", "eod_return_pct"])

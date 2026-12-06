@@ -1,0 +1,10 @@
+flask>=3.0.0
+lightgbm>=4.0.0
+numpy>=1.24.0
+pandas>=2.0.0
+pyarrow>=14.0.0
+apscheduler>=3.10.0
+gunicorn>=21.0.0; platform_system != "Windows"
+# optional for weekly notebook execution:
+# papermill>=2.4.0
+# jupyter>=1.0.0

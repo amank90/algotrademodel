@@ -1,0 +1,25 @@
+{
+  "mode": "exit",
+  "datetime": "2026-08-12 13:58:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24282.35,
+  "vix_close": 11.98,
+  "entry_details": {
+    "entry_i": 1,
+    "entry_premium": 53.8,
+    "entry_spot": 24289.0,
+    "entry_ts": "2026-08-12 13:43:00",
+    "expiry": "2026-08-25",
+    "side": "PE",
+    "strike": 23900.0,
+    "wing_k": 8
+  },
+  "wings": [
+    {
+      "side": "PE",
+      "wing_k": 8,
+      "strike": 23900.0,
+      "option_close": 55.35
+    }
+  ]
+}

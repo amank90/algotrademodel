@@ -505,19 +505,22 @@ def load_spot_vix(repo: Path) -> pd.DataFrame:
     keep_spot = ["Datetime"] + [c for c in ("RV_1d", "RV_1h", "RV_15m", "RV_5m") if c in spot.columns]
     spot = spot[keep_spot]
 
-    candidates = [
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2021_2022.parquet",
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2023_present.parquet",
-        repo / "data" / "raw_data" / "india_vix" / "INDIA_VIX_1m_2026_present.parquet",
-    ]
-    # CSV only when matching parquet is missing
+    vix_dir = repo / "data" / "raw_data" / "india_vix"
+    # Prefer every INDIA_VIX*.parquet (oldest→newest by mtime); later files win on overlap.
+    # Also keep known stems + CSV fallbacks for older layouts.
+    candidates: list[Path] = []
+    if vix_dir.is_dir():
+        candidates.extend(sorted(vix_dir.glob("INDIA_VIX*.parquet"), key=lambda p: p.stat().st_mtime))
     for stem in ("INDIA_VIX_1m_2021_2022", "INDIA_VIX_1m_2023_present", "INDIA_VIX_1m_2026_present"):
-        pq = repo / "data" / "raw_data" / "india_vix" / f"{stem}.parquet"
-        csv = repo / "data" / "raw_data" / "india_vix" / f"{stem}.csv"
-        if not pq.exists() and csv.exists():
+        pq = vix_dir / f"{stem}.parquet"
+        csv = vix_dir / f"{stem}.csv"
+        if pq.exists() and pq not in candidates:
+            candidates.append(pq)
+        if (not pq.exists()) and csv.exists() and csv not in candidates:
             candidates.append(csv)
     if not any(p.exists() for p in candidates):
         candidates.append(vix_feat_path(repo))
+
     frames: list[pd.DataFrame] = []
     used: list[str] = []
     for fp in candidates:
@@ -542,9 +545,9 @@ def load_spot_vix(repo: Path) -> pd.DataFrame:
         used.append(fp.name)
 
     if not frames:
-        raise FileNotFoundError("India VIX not found")
+        raise FileNotFoundError(f"India VIX not found under {vix_dir}")
 
-    # Later files win on overlapping timestamps (e.g. 2026_present over 2023_present)
+    # Later files win on overlapping timestamps (newest path order / name order)
     vix = (
         pd.concat(frames, ignore_index=True)
         .sort_values("Datetime")
@@ -555,7 +558,6 @@ def load_spot_vix(repo: Path) -> pd.DataFrame:
     return spot.merge(vix, on="Datetime", how="outer").sort_values("Datetime").drop_duplicates(
         "Datetime", keep="last"
     )
-
 
 def load_wing_timestamp_eod(repo: Path, years: Iterable[int]) -> pd.DataFrame:
     """
@@ -636,24 +638,35 @@ def load_option_tape_for_contracts(
     at prior EOD + 09:16 and 10:15..13:30 (for lookbacks).
     """
     days = [pd.Timestamp(d).normalize() for d in days]
-    prev_map = _prior_trade_date_map(days)
     need_days = set(days)
     for d in days:
-        p = prev_map.get(d)
-        if p is not None:
-            need_days.add(p)
+        for k in (1, 2, 3, 4):
+            need_days.add(d - pd.Timedelta(days=k))
 
     strikes = set(contracts["pe_strike"].astype(int)) | set(contracts["ce_strike"].astype(int))
     expiries = set(pd.to_datetime(contracts["ExpiryDate"]).dt.normalize())
     years = sorted({d.year for d in need_days})
 
-    opt_cols = ["Datetime", "ExpiryDate", "StrikePrice", "CE_PE", "IV", "Delta", "Gamma", "Vega", "Spot_Close"]
+    opt_cols = [
+        "Datetime",
+        "ExpiryDate",
+        "StrikePrice",
+        "CE_PE",
+        "Option_Close",
+        "IV",
+        "Delta",
+        "Gamma",
+        "Vega",
+        "Spot_Close",
+    ]
     frames = []
     for y in years:
         fp = option_processed_path(repo, y)
         if not fp.exists():
             continue
-        df = pd.read_parquet(fp, columns=opt_cols)
+        schema = set(pq.read_schema(fp).names)
+        cols = [c for c in opt_cols if c in schema]
+        df = pd.read_parquet(fp, columns=cols)
         df["Datetime"] = pd.to_datetime(df["Datetime"])
         df["TradeDate"] = df["Datetime"].dt.normalize()
         df["ExpiryDate"] = pd.to_datetime(df["ExpiryDate"]).dt.normalize()
@@ -664,6 +677,8 @@ def load_option_tape_for_contracts(
         ]
         if df.empty:
             continue
+        if "Option_Close" not in df.columns:
+            df["Option_Close"] = np.nan
         df = df.loc[df["Datetime"].dt.time.map(_in_session_tape)]
         frames.append(df)
     if not frames:
@@ -729,7 +744,8 @@ def build_contract_level_tape(
             ExpiryDate=lambda d: pd.to_datetime(d["ExpiryDate"]).dt.normalize(),
         )
     )
-    prev_map = _prior_trade_date_map(contracts["TradeDate"].unique())
+    tape_days = sorted(pd.to_datetime(opt["TradeDate"]).dt.normalize().unique())
+    prev_map = _prior_trade_date_map(tape_days)
 
     # Timestamps to materialize per trade day: 09:16 and every minute PAIR_BUILD_START..ENTRY_END
     # (10:15 needed for 15m lookback at 10:30; 10:25 covers 5m)
@@ -741,6 +757,17 @@ def build_contract_level_tape(
             freq="1min",
         )
     ]
+
+    def credit_pct(pe, ce, spot: float) -> float:
+        pe_px, ce_px = g(pe, "Option_Close"), g(ce, "Option_Close")
+        if not (
+            np.isfinite(pe_px)
+            and np.isfinite(ce_px)
+            and np.isfinite(spot)
+            and spot != 0
+        ):
+            return np.nan
+        return float((pe_px + ce_px) / spot)
 
     rows: list[dict] = []
     for _, c in contracts.iterrows():
@@ -778,7 +805,7 @@ def build_contract_level_tape(
                     "pe_Gamma": g(pe, "Gamma"),
                     "Spot_Close": spot,
                     "vix_close": float(vix_map[ts_prev]) if ts_prev in vix_map else np.nan,
-                    "pair_credit_pct_spot": np.nan,  # not from option tape
+                    "pair_credit_pct_spot": credit_pct(pe, ce, spot),
                 }
             )
 
@@ -811,7 +838,7 @@ def build_contract_level_tape(
                     "pe_Gamma": g(pe, "Gamma"),
                     "Spot_Close": spot,
                     "vix_close": float(vix_map[ts]) if ts in vix_map else np.nan,
-                    "pair_credit_pct_spot": np.nan,
+                    "pair_credit_pct_spot": credit_pct(pe, ce, spot),
                 }
             )
 
@@ -976,7 +1003,7 @@ def build_quarter(
 
     pair["Datetime"] = pd.to_datetime(pair["Datetime"])
     pair["ExpiryDate"] = pd.to_datetime(pair["ExpiryDate"]).dt.normalize()
-    pair["TradeDate"] = pd.to_datetime(pair["TradeDate"]).dt.normalize()
+        pair["TradeDate"] = pd.to_datetime(pair["TradeDate"]).dt.normalize()
     pair["wing_k"] = pair["wing_k"].astype(int)
     pair = pair.loc[pair["wing_k"].isin(list(wings))]
     # Drop lookback-only bars (10:15–10:29) used for Chg_15m / tape joins
@@ -1006,6 +1033,11 @@ def build_quarter(
     opt = load_option_tape_for_contracts(repo, days, contracts)
     tape = build_contract_level_tape(out, opt, spot_vix)
     out = add_multi_horizon_deltas(out, tape)
+    # Pair-lag Chg_15m is NaN when ATM/strikes drift; tape same-strike deltas are reliable.
+    if "d_pe_gamma_15m" in out.columns:
+        out["pe_Gamma_Chg_15m"] = out["d_pe_gamma_15m"]
+    if "d_pe_vega_15m" in out.columns:
+        out["pe_Vega_Chg_15m"] = out["d_pe_vega_15m"]
 
     wr = winrate.copy()
     wr["TradeDate"] = pd.to_datetime(wr["TradeDate"]).dt.normalize()
@@ -1113,14 +1145,14 @@ def run_all(
 
     written = []
     for y, q in quarters:
-        print(f"Building {y} Q{q}...")
-        df = build_quarter(repo, y, q, spot_vix=spot_vix, winrate=winrate, wings=wings)
-        if df is None or df.empty:
-            continue
-        fp = odir / f"NIFTY_COMBINED_STRANGLE_EXPLAINABLE_{y}_Q{q}_1m.parquet"
-        df.to_parquet(fp, index=False)
-        written.append(fp)
-        print("  wrote", fp.name, "rows", len(df))
+            print(f"Building {y} Q{q}...")
+            df = build_quarter(repo, y, q, spot_vix=spot_vix, winrate=winrate, wings=wings)
+            if df is None or df.empty:
+                continue
+            fp = odir / f"NIFTY_COMBINED_STRANGLE_EXPLAINABLE_{y}_Q{q}_1m.parquet"
+            df.to_parquet(fp, index=False)
+            written.append(fp)
+            print("  wrote", fp.name, "rows", len(df))
 
     catalog = {
         "entry_window": {"start": str(ENTRY_START), "end": str(ENTRY_END)},

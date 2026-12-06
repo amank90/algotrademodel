@@ -28,16 +28,39 @@ def _as_keys(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _target_parquet(year: int, quarter: int) -> Path | None:
+    """Resolve EOD maxloss target parquet for either classic or 0945_1400 stem."""
+    interval = int(TARGET_INTERVAL_MIN)
+    classic = TARGET_DIR / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_{year}_Q{quarter}_{interval}m.parquet"
+    tagged = (
+        TARGET_DIR
+        / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_0945_1400_{year}_Q{quarter}_{interval}m.parquet"
+    )
+    # Prefer the stem that matches the target folder name.
+    if "0945_1400" in Path(TARGET_DIR).name:
+        candidates = [tagged, classic]
+    else:
+        candidates = [classic, tagged]
+    for path in candidates:
+        if path.exists():
+            return path
+    return None
+
+
 def _read_target(year: int, quarter: int) -> pd.DataFrame:
-    path = TARGET_DIR / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_{year}_Q{quarter}_{TARGET_INTERVAL_MIN}m.parquet"
+    path = _target_parquet(year, quarter)
+    if path is None:
+        raise FileNotFoundError(
+            f"missing target parquet in {TARGET_DIR} for {year} Q{quarter}"
+        )
     tgt = pd.read_parquet(path, columns=["Datetime", "pe_strike", "ce_strike", "ExpiryDate", "eod_return_pct"])
     return _as_keys(tgt).drop_duplicates(["Datetime", "pe_strike", "ce_strike", "ExpiryDate"], keep="last")
 
 
 def load_entry_quarter(year: int, quarter: int, features: list[str]) -> pd.DataFrame | None:
     cp = ENTRY_COMBINE / f"NIFTY_COMBINED_STRANGLE_EXPLAINABLE_{year}_Q{quarter}_{ENTRY_INTERVAL_MIN}m.parquet"
-    tp = TARGET_DIR / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_{year}_Q{quarter}_{TARGET_INTERVAL_MIN}m.parquet"
-    if not cp.exists() or not tp.exists():
+    tp = _target_parquet(year, quarter)
+    if not cp.exists() or tp is None:
         print(f"  skip entry {year} Q{quarter}")
         return None
     names = _names(cp)
@@ -62,8 +85,8 @@ def load_entry_quarter(year: int, quarter: int, features: list[str]) -> pd.DataF
 
 def load_recovery_quarter(year: int, quarter: int, features: list[str]) -> pd.DataFrame | None:
     cp = RECOVERY_COMBINE / f"NIFTY_COMBINED_STRANGLE_EXPLAINABLE_{year}_Q{quarter}_{RECOVERY_INTERVAL_MIN}m.parquet"
-    tp = TARGET_DIR / f"NIFTY_TARGET_STRANGLE_PNL_EOD_MAXLOSS_{year}_Q{quarter}_{TARGET_INTERVAL_MIN}m.parquet"
-    if not cp.exists() or not tp.exists():
+    tp = _target_parquet(year, quarter)
+    if not cp.exists() or tp is None:
         print(f"  skip recovery {year} Q{quarter}")
         return None
     names = _names(cp)

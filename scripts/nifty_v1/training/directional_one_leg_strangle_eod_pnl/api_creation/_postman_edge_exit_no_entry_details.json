@@ -1,0 +1,15 @@
+{
+  "mode": "exit",
+  "datetime": "2026-08-19 10:10:00",
+  "expiry": "2026-09-01",
+  "spot_close": 24093.65,
+  "vix_close": 11.49,
+  "wings": [
+    {
+      "side": "PE",
+      "wing_k": 10,
+      "strike": 23600.0,
+      "option_close": 31.75
+    }
+  ]
+}

@@ -1,0 +1,461 @@
+===== CELL 16 =====
+def year_quarter(ts: pd.Timestamp) -> tuple[int, int]:
+    ts = pd.Timestamp(ts)
+    return int(ts.year), int((ts.month - 1) // 3 + 1)
+
+
+def quarters_spanning(start: pd.Timestamp, end: pd.Timestamp) -> list[tuple[int, int]]:
+    start, end = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
+    out: list[tuple[int, int]] = []
+    y, q = year_quarter(start)
+    ye, qe = year_quarter(end)
+    while (y < ye) or (y == ye and q <= qe):
+        out.append((y, q))
+        q += 1
+        if q == 5:
+            q = 1
+            y += 1
+    return out
+
+
+def combine_path(year: int, quarter: int) -> Path:
+    return COMBINE_DIR / f"NIFTY_COMBINED_ONE_LEG_NEXT_NEAREST_0945_1400_{year}_Q{quarter}_{SAVE_INTERVAL_MIN}m.parquet"
+
+
+def target_path(year: int, quarter: int) -> Path:
+    return (
+        TARGET_DIR
+        / f"NIFTY_TARGET_DIR_BUY_ONE_LEG_NEXT_NEAREST_10_15_20_30M_0945_1400_{year}_Q{quarter}_{SAVE_INTERVAL_MIN}m.parquet"
+    )
+
+
+def _parquet_names(path: Path) -> set[str]:
+    import pyarrow.parquet as pq
+
+    return set(pq.ParquetFile(str(path)).schema_arrow.names)
+
+
+def _arrow_table_to_f32_df(table) -> pd.DataFrame:
+    import pyarrow as pa
+
+    new_cols = []
+    for i, field in enumerate(table.schema):
+        col = table.column(i)
+        if pa.types.is_floating(field.type) and field.type != pa.float32():
+            col = col.cast(pa.float32())
+        new_cols.append(col)
+    table = pa.table(new_cols, names=table.column_names)
+    df = table.to_pandas()
+    for c in df.columns:
+        if pd.api.types.is_float_dtype(df[c]) and df[c].dtype != np.float32:
+            df[c] = df[c].astype(np.float32)
+    return df
+
+
+def _read_parquet_f32(path: Path, columns: list[str] | None = None) -> pd.DataFrame:
+    """Read selected columns; cast floats to float32 before/after pandas materialize."""
+    import pyarrow.parquet as pq
+
+    return _arrow_table_to_f32_df(pq.read_table(str(path), columns=columns))
+
+
+def _read_parquet_f32_rowgroups(path: Path) -> pd.DataFrame:
+    """Lower peak RAM than a single read_table on multi-GB caches."""
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(str(path))
+    parts: list[pd.DataFrame] = []
+    for i in range(pf.num_row_groups):
+        part = _arrow_table_to_f32_df(pf.read_row_group(i))
+        if "side" in part.columns:
+            part["side"] = part["side"].astype(str).str.upper().astype("category")
+        parts.append(part)
+        if (i + 1) % 5 == 0 or i + 1 == pf.num_row_groups:
+            print(f"    cache rg {i+1}/{pf.num_row_groups} rows={sum(len(x) for x in parts):,}")
+        gc.collect()
+    df = pd.concat(parts, ignore_index=True, copy=False)
+    del parts
+    gc.collect()
+    return df
+
+
+def _as_keys(df: pd.DataFrame) -> pd.DataFrame:
+    df["Datetime"] = pd.to_datetime(df["Datetime"])
+    df["ExpiryDate"] = pd.to_datetime(df["ExpiryDate"]).dt.normalize()
+    df["side"] = df["side"].astype(str).str.upper()
+    df["wing_k"] = df["wing_k"].astype(np.int16)
+    df["strike"] = df["strike"].astype(np.float32)
+    return df
+
+
+def _downcast_frame(df: pd.DataFrame) -> pd.DataFrame:
+    for c in df.columns:
+        s = df[c]
+        if pd.api.types.is_float_dtype(s) and s.dtype != np.float32:
+            df[c] = s.astype(np.float32, copy=False)
+        elif c.startswith("is_") or c == "day_of_week":
+            if pd.api.types.is_numeric_dtype(s):
+                df[c] = s.fillna(0).astype(np.int8, copy=False)
+    if "side" in df.columns and not isinstance(df["side"].dtype, pd.CategoricalDtype):
+        df["side"] = df["side"].astype(str).str.upper().astype("category")
+    return df
+
+
+def load_joined(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    start = pd.Timestamp(start).normalize()
+    end = pd.Timestamp(end).normalize() + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+
+    # Stream quarter frames to disk so peak RAM ≈ one quarter (+ final read).
+    cache_path = MODEL_DIR / "_cache_joined_buy_next_0945_1400_jun_jul2026_f32.parquet"
+    rebuild = bool(globals().get("REBUILD_JOINED_CACHE", False)) or (not cache_path.exists())
+
+    # Auto-rebuild if cache ends before DATA_THROUGH or sources are newer than cache.
+    if (not rebuild) and cache_path.exists():
+        _pf = None
+        try:
+            import pyarrow.parquet as _pq
+
+            _pf = _pq.ParquetFile(str(cache_path))
+            _mx = None
+            for _i in range(_pf.num_row_groups):
+                _d = pd.to_datetime(_pf.read_row_group(_i, columns=["Datetime"])["Datetime"].to_pandas())
+                _cmax = _d.max()
+                _mx = _cmax if _mx is None or _cmax > _mx else _mx
+            need_end = pd.Timestamp(end).normalize()
+            if _mx is None or pd.Timestamp(_mx).normalize() < need_end:
+                print(
+                    f"  cache stale: max={None if _mx is None else pd.Timestamp(_mx).date()} "
+                    f"< need_through={need_end.date()} -> rebuild"
+                )
+                rebuild = True
+            else:
+                cache_mtime = cache_path.stat().st_mtime
+                src_mtime = 0.0
+                for y, q in quarters_spanning(start, end):
+                    for fp in (combine_path(y, q), target_path(y, q)):
+                        if fp.exists():
+                            src_mtime = max(src_mtime, fp.stat().st_mtime)
+                if src_mtime > cache_mtime:
+                    print("  cache older than combine/target sources -> rebuild")
+                    rebuild = True
+        except Exception as exc:
+            print(f"  cache freshness check failed ({exc}) -> rebuild")
+            rebuild = True
+        finally:
+            # Windows: ParquetFile can keep a handle; release before unlink.
+            if _pf is not None:
+                close = getattr(_pf, "close", None)
+                if callable(close):
+                    close()
+                del _pf
+            gc.collect()
+
+    writer = None
+    n_written = 0
+    n_clock_total = 0
+    n_nn_in = 0
+    n_nn_out = 0
+
+    if not rebuild:
+        print(f"  reusing cache {cache_path.name} ({cache_path.stat().st_size/1e9:.2f} GB on disk)")
+    else:
+        if cache_path.exists():
+            try:
+                cache_path.unlink()
+            except PermissionError:
+                # Fall back to a sidecache path if another process holds the old file.
+                cache_path = MODEL_DIR / "_cache_joined_buy_next_0945_1400_jun_jul2026_f32.rebuild.parquet"
+                if cache_path.exists():
+                    cache_path.unlink()
+                print(f"  old cache locked; writing {cache_path.name}")
+        print("  building joined cache (float32, column-pruned) ...")
+
+    try:
+      if rebuild:
+        for y, q in quarters_spanning(start, end):
+            cp, tp = combine_path(y, q), target_path(y, q)
+            if not cp.exists():
+                print(f"  missing combine {cp.name}")
+                continue
+            if not tp.exists():
+                print(f"  missing target {tp.name}")
+                continue
+
+            feat_names = _parquet_names(cp)
+            feat_keep = list(
+                dict.fromkeys(
+                    c
+                    for c in (
+                        *JOIN_KEYS,
+                        "is_nearest_expiry",
+                        "is_next_nearest_expiry",
+                        *FEATURE_COLS,
+                    )
+                    if c in feat_names and c not in TARGET_RETURNS
+                )
+            )
+            feat = _as_keys(_read_parquet_f32(cp, feat_keep))
+
+            tgt_names = _parquet_names(tp)
+            missing_ret = [c for c in TARGET_RETURNS if c not in tgt_names]
+            if missing_ret:
+                raise KeyError(f"{tp.name} missing return cols: {missing_ret}")
+            tgt_keep = list(dict.fromkeys(c for c in (*JOIN_KEYS, *TARGET_RETURNS) if c in tgt_names))
+            tgt = _as_keys(_read_parquet_f32(tp, tgt_keep))
+            tgt = tgt[JOIN_KEYS + TARGET_RETURNS].drop_duplicates(JOIN_KEYS, keep="last")
+
+            m = feat.merge(tgt, on=JOIN_KEYS, how="inner")
+            del feat, tgt
+            n0 = len(m)
+
+            m = m.loc[(m["Datetime"] >= start) & (m["Datetime"] <= end)]
+            _tt = m["Datetime"].dt.time
+            m = m.loc[(_tt >= BAR_TIME_START) & (_tt <= BAR_TIME_END)]
+            n_clock_total += len(m)
+
+            if NEXT_NEAREST_ONLY:
+                n_nn_in += len(m)
+                if "is_next_nearest_expiry" in m.columns:
+                    m = m.loc[m["is_next_nearest_expiry"].fillna(0).astype(np.int8) == 1]
+                elif "is_nearest_expiry" in m.columns:
+                    m = m.loc[m["is_nearest_expiry"].fillna(0).astype(np.int8) == 0]
+                else:
+                    raise KeyError("is_next_nearest_expiry / is_nearest_expiry missing from combine")
+                n_nn_out += len(m)
+
+            # Drop filter-only flags after use.
+            drop_meta = [c for c in ("is_nearest_expiry", "is_next_nearest_expiry") if c in m.columns and c not in FEATURE_COLS]
+            if drop_meta:
+                m = m.drop(columns=drop_meta)
+
+            m = _downcast_frame(m).reset_index(drop=True)
+            table = pa.Table.from_pandas(m, preserve_index=False)
+            if writer is None:
+                writer = pq.ParquetWriter(str(cache_path), table.schema, compression="zstd")
+            writer.write_table(table)
+            n_written += len(m)
+            print(f"  {y} Q{q}: joined={n0:,} kept={len(m):,} cols={m.shape[1]} | cache_rows={n_written:,}")
+            del m, table
+            gc.collect()
+    finally:
+        if writer is not None:
+            writer.close()
+
+    if not cache_path.exists() or (rebuild and n_written == 0):
+        raise FileNotFoundError("No combine/target quarters loaded")
+
+    # If we had to write a sidecache due to a locked old file, promote it when possible.
+    final_cache = MODEL_DIR / "_cache_joined_buy_next_0945_1400_jun_jul2026_f32.parquet"
+    if rebuild and cache_path.resolve() != final_cache.resolve():
+        try:
+            if final_cache.exists():
+                final_cache.unlink()
+            cache_path.replace(final_cache)
+            cache_path = final_cache
+            print(f"  promoted sidecache -> {final_cache.name}")
+        except PermissionError:
+            print(f"  keeping sidecache {cache_path.name} (original still locked)")
+
+    if rebuild:
+        print(
+            f"  bar window {BAR_TIME_START.strftime('%H:%M')}-{BAR_TIME_END.strftime('%H:%M')}: "
+            f"kept={n_clock_total:,} | next-nearest {n_nn_in:,}->{n_nn_out:,}"
+        )
+    print(f"  reading cache {cache_path.name} (row-groups) ...")
+    df = _read_parquet_f32_rowgroups(cache_path)
+    df = _as_keys(_downcast_frame(df))
+    gc.collect()
+
+    have_any = np.zeros(len(df), dtype=bool)
+    for c in TARGET_RETURNS:
+        have_any |= df[c].notna().to_numpy()
+    df = df.loc[have_any]
+
+    for h in HORIZON_SPECS:
+        thr = float(POS_THRESHOLD_BY_HORIZON[h["key"]])
+        h["pos_threshold"] = thr
+        ret = df[h["target_return"]]
+        lab = np.where(ret.notna().to_numpy(), (ret.to_numpy() > thr).astype(np.float32), np.float32(np.nan))
+        df[h["label_col"]] = lab
+
+    df["TradeDate"] = df["Datetime"].dt.normalize()
+    # Quarters written chronologically; avoid a full multi-key sort (extra RAM spike).
+    df = df.drop_duplicates(JOIN_KEYS, keep="last").reset_index(drop=True)
+    print(f"  final rows={len(df):,} mem~{df.memory_usage(deep=True).sum()/1e9:.2f} GB")
+    return df
+
+
+
+def align_joined_to_main_cache(df: pd.DataFrame) -> pd.DataFrame:
+    """Overlay FEATURE_COLS + TARGET_RETURNS from the original rolling MAIN cache.
+
+    Scratch rebuild of jun–jul combine/target can disagree with MAIN on a small
+    set of rows (duplicate OHLC keep=last flips). Matching MAIN on features *and*
+    returns is required to recreate the Nov rolling boosters.
+    """
+    if not bool(ALIGN_TO_MAIN_CACHE):
+        print("ALIGN_TO_MAIN_CACHE=False — skip MAIN overlay")
+        return df
+
+    main_dir = REPO_DIR / "data" / "models" / "v1" / "nifty" / MAIN_MODEL_GROUP
+    main_cache = main_dir / "_cache_joined_buy_next_0945_1400_f32.parquet"
+    if not main_cache.exists():
+        raise FileNotFoundError(f"MAIN joined cache missing: {main_cache}")
+
+    align_key = ["Datetime", "side", "wing_k"]
+    value_cols = list(
+        dict.fromkeys([c for c in [*FEATURE_COLS, *TARGET_RETURNS] if c not in align_key])
+    )
+    t0, t1 = pd.to_datetime(df["Datetime"]).min(), pd.to_datetime(df["Datetime"]).max()
+    print(
+        f"ALIGN_TO_MAIN: overlay {len(value_cols)} cols from {MAIN_MODEL_GROUP} "
+        f"on key={align_key} span {t0} -> {t1}"
+    )
+
+    import pyarrow.parquet as pq
+
+    names = set(pq.ParquetFile(str(main_cache)).schema_arrow.names)
+    want = [c for c in [*align_key, *value_cols] if c in names]
+    main = pq.read_table(
+        str(main_cache),
+        columns=want,
+        filters=[
+            ("Datetime", ">=", pd.Timestamp(t0)),
+            ("Datetime", "<=", pd.Timestamp(t1)),
+        ],
+    ).to_pandas()
+    if main.columns.duplicated().any():
+        main = main.loc[:, ~main.columns.duplicated()].copy()
+    main["Datetime"] = pd.to_datetime(main["Datetime"])
+    main["side"] = main["side"].astype(str)
+    main["wing_k"] = pd.to_numeric(main["wing_k"], errors="coerce")
+    main = main.drop_duplicates(align_key, keep="last")
+
+    out = df.copy()
+    out["Datetime"] = pd.to_datetime(out["Datetime"])
+    out["side"] = out["side"].astype(str)
+    out["wing_k"] = pd.to_numeric(out["wing_k"], errors="coerce")
+
+    m = out.merge(main, on=align_key, how="inner", suffixes=("_t", "_m"))
+    bad_before = np.zeros(len(m), dtype=bool)
+    for c in value_cols:
+        if f"{c}_t" not in m.columns or f"{c}_m" not in m.columns:
+            continue
+        vt = pd.to_numeric(m[f"{c}_t"], errors="coerce").to_numpy(dtype=float)
+        vm = pd.to_numeric(m[f"{c}_m"], errors="coerce").to_numpy(dtype=float)
+        bad_before |= ~((vt == vm) | (np.isnan(vt) & np.isnan(vm)))
+    print(f"  rows differing before overlay: {int(bad_before.sum()):,} / {len(m):,}")
+
+    out2 = out.set_index(align_key, drop=False)
+    main2 = main.set_index(align_key, drop=False)
+    common = out2.index.intersection(main2.index)
+    for c in value_cols:
+        if c in out2.columns and c in main2.columns:
+            out2.loc[common, c] = main2.loc[common, c].to_numpy()
+    out2 = out2.reset_index(drop=True)
+
+    m2 = out2.merge(main, on=align_key, how="inner", suffixes=("_t", "_m"))
+    bad_after = np.zeros(len(m2), dtype=bool)
+    for c in value_cols:
+        if f"{c}_t" not in m2.columns or f"{c}_m" not in m2.columns:
+            continue
+        vt = pd.to_numeric(m2[f"{c}_t"], errors="coerce").to_numpy(dtype=float)
+        vm = pd.to_numeric(m2[f"{c}_m"], errors="coerce").to_numpy(dtype=float)
+        bad_after |= ~((vt == vm) | (np.isnan(vt) & np.isnan(vm)))
+    print(f"  rows differing after overlay: {int(bad_after.sum()):,} / {len(m2):,}")
+
+    # Persist into jun_jul joined cache so resume / later cells see the fix
+    cache_path = MODEL_DIR / "_cache_joined_buy_next_0945_1400_jun_jul2026_f32.parquet"
+    try:
+        import pyarrow as pa
+
+        for c in value_cols:
+            if c in out2.columns and pd.api.types.is_float_dtype(out2[c]):
+                out2[c] = out2[c].astype("float32")
+        tmp = MODEL_DIR / "_cache_joined_buy_next_0945_1400_jun_jul2026_f32.align_tmp.parquet"
+        pq.write_table(pa.Table.from_pandas(out2, preserve_index=False), str(tmp), compression="zstd")
+        tmp.replace(cache_path)
+        print(f"  wrote aligned cache -> {cache_path.name}")
+    except Exception as exc:
+        print(f"  WARNING: could not rewrite cache ({exc}); in-memory raw still aligned")
+
+    return out2
+
+
+# Need ~6m history before first OOT (auto-rebuilds if cache ends before DATA_THROUGH)
+REBUILD_JOINED_CACHE = False  # True forces rebuild; False still rebuilds when cache is stale/short
+LOAD_START = pd.Timestamp("2025-11-01")  # covers 6m before 2026-06-01 with buffer
+t0 = perf_counter()
+raw = load_joined(LOAD_START, DATA_THROUGH)
+raw = align_joined_to_main_cache(raw)
+missing = [c for c in FEATURE_COLS if c not in raw.columns]
+if missing:
+    raise KeyError(f"Missing features: {missing[:20]}")
+print(
+    f"Loaded rows={len(raw):,} | {raw['TradeDate'].min().date()} -> {raw['TradeDate'].max().date()} "
+    f"in {perf_counter()-t0:.1f}s"
+)
+print("Sides:", sorted(raw["side"].unique().tolist()), "wings:", sorted(raw["wing_k"].unique().tolist()))
+for h in HORIZON_SPECS:
+    y = raw[h["label_col"]]
+    print(
+        f"  {h['key']}: thr>{h['pos_threshold']} | pos_rate={y.mean():.3f} | "
+        f"labelled={y.notna().mean():.1%} | "
+        f"{h['target_return']} mean={raw[h['target_return']].mean():+.4f}"
+    )
+
+===== CELL 18 =====
+def list_weeks(df: pd.DataFrame) -> pd.DataFrame:
+    days = pd.Series(sorted(df["TradeDate"].dropna().unique()))
+    monday = days - pd.to_timedelta(pd.to_datetime(days).dt.dayofweek, unit="D")
+    weeks = (
+        pd.DataFrame({"TradeDate": pd.to_datetime(days), "monday": pd.to_datetime(monday)})
+        .groupby("monday", as_index=False)
+        .agg(n_days=("TradeDate", "count"), dmin=("TradeDate", "min"), dmax=("TradeDate", "max"))
+        .sort_values("monday")
+        .reset_index(drop=True)
+    )
+    weeks["friday"] = weeks["monday"] + pd.Timedelta(days=4)
+    weeks = weeks.loc[
+        (weeks["monday"] >= OOT_FIRST_MONDAY) & (weeks["monday"] <= DATA_THROUGH)
+    ].reset_index(drop=True)
+    return weeks
+
+
+all_weeks = list_weeks(raw)
+if len(all_weeks) < 1:
+    raise RuntimeError(f"No weeks after {OOT_FIRST_MONDAY.date()}")
+
+if INCLUDE_LAST_WEEK_AS_OOT:
+    primary_weeks = all_weeks.copy()
+    held_last = None
+else:
+    if len(all_weeks) < 2:
+        raise RuntimeError("Need >=2 weeks when holding out the last week")
+    primary_weeks = all_weeks.iloc[:-1].reset_index(drop=True)
+    held_last = all_weeks.iloc[-1]
+
+if MAX_WEEKS is not None:
+    primary_weeks = primary_weeks.iloc[: int(MAX_WEEKS)].reset_index(drop=True)
+
+print(
+    f"Primary OOT weeks: {len(primary_weeks)} | "
+    f"{primary_weeks.iloc[0]['monday'].date()} -> {primary_weeks.iloc[-1]['monday'].date()}"
+)
+if held_last is not None:
+    print(
+        f"Held last week (not primary OOT): {held_last['monday'].date()} -> "
+        f"{held_last['friday'].date()} days={int(held_last['n_days'])}"
+    )
+display(pd.concat([primary_weeks.head(3), primary_weeks.tail(3)]))
+
+===== CELL 22 =====
+9:     return (hd / "lgbm_binary_pos.pkl").exists() and (hd / "threshold_sweep_val.csv").exists()
+120:         lc = h["label_col"]
+121:         thr_h = float(h.get("pos_threshold", POS_THRESHOLD))
+136:                     f"empty labelled set fit={len(y_fit)} val={len(y_val)} oot={len(y_oot)}"
+178:             with open(out / "lgbm_binary_pos.pkl", "wb") as f:
+184:                         "label": lc,

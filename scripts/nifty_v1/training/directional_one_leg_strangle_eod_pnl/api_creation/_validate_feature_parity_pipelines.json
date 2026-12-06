@@ -1,0 +1,465 @@
+{
+  "ok": true,
+  "schema": {
+    "api_FEATURE_COLS_n": 69,
+    "groups": {
+      "api_serving_prod": {
+        "sample_week": "2026-08-24",
+        "n_features": 69,
+        "exact_match_api": true,
+        "set_match_api": true,
+        "missing_vs_api": [],
+        "extra_vs_api": [],
+        "order_diffs": []
+      },
+      "pipeline_jun_jul": {
+        "sample_week": "2026-07-27",
+        "n_features": 69,
+        "exact_match_api": true,
+        "set_match_api": true,
+        "missing_vs_api": [],
+        "extra_vs_api": [],
+        "order_diffs": []
+      },
+      "pipeline_aug24_nov": {
+        "sample_week": "2026-11-02",
+        "n_features": 69,
+        "exact_match_api": true,
+        "set_match_api": true,
+        "missing_vs_api": [],
+        "extra_vs_api": [],
+        "order_diffs": []
+      }
+    },
+    "jun_jul_vs_aug24_nov": {
+      "exact_match": true,
+      "set_match": true
+    },
+    "serving_MODEL_DIR": "C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling"
+  },
+  "value_checks": [
+    {
+      "window": "jun_jul_window",
+      "pipeline": "pipeline_jun_jul",
+      "datetime": "2026-06-02 10:53:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "combine_vs_pipeline_jun_jul_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "api_prod_joined_vs_pipeline_joined": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-06-01",
+        "api_serving_prod": {
+          "10m": 0.5969279326535745,
+          "15m": 0.573580574001773,
+          "20m": 0.6250551664001681,
+          "30m": 0.6714487776550014
+        },
+        "pipeline_jun_jul": {
+          "10m": 0.5969279326535745,
+          "15m": 0.573580574001773,
+          "20m": 0.6250551664001681,
+          "30m": 0.6714487776550014
+        }
+      },
+      "score_max_abs_diff": {
+        "10m": 0.0,
+        "15m": 0.0,
+        "20m": 0.0,
+        "30m": 0.0
+      },
+      "ok": true
+    },
+    {
+      "window": "jun_jul_window",
+      "pipeline": "pipeline_jun_jul",
+      "datetime": "2026-06-09 11:04:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "combine_vs_pipeline_jun_jul_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "api_prod_joined_vs_pipeline_joined": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-06-08",
+        "api_serving_prod": {
+          "10m": 0.36575491051320186,
+          "15m": 0.41885252366592685,
+          "20m": 0.39989533498105884,
+          "30m": 0.5547221295575786
+        },
+        "pipeline_jun_jul": {
+          "10m": 0.36575491051320186,
+          "15m": 0.41885252366592685,
+          "20m": 0.39989533498105884,
+          "30m": 0.5547221295575786
+        }
+      },
+      "score_max_abs_diff": {
+        "10m": 0.0,
+        "15m": 0.0,
+        "20m": 0.0,
+        "30m": 0.0
+      },
+      "ok": true
+    },
+    {
+      "window": "jun_jul_window",
+      "pipeline": "pipeline_jun_jul",
+      "datetime": "2026-07-14 11:13:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "combine_vs_pipeline_jun_jul_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "api_prod_joined_vs_pipeline_joined": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-07-13",
+        "api_serving_prod": {
+          "10m": 0.5574771400299888,
+          "15m": 0.7181167607135478,
+          "20m": 0.6802184210644715,
+          "30m": 0.7150257527288812
+        },
+        "pipeline_jun_jul": {
+          "10m": 0.5574771400299888,
+          "15m": 0.7181167607135478,
+          "20m": 0.6802184210644715,
+          "30m": 0.7150257527288812
+        }
+      },
+      "score_max_abs_diff": {
+        "10m": 0.0,
+        "15m": 0.0,
+        "20m": 0.0,
+        "30m": 0.0
+      },
+      "ok": true
+    },
+    {
+      "window": "jun_jul_window",
+      "pipeline": "pipeline_jun_jul",
+      "datetime": "2026-07-24 13:03:00",
+      "n_combine_rows": 21,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": true,
+          "n_common_wings": 21,
+          "n_left": 21,
+          "n_right": 21,
+          "n_feature_cells_checked": 1428,
+          "n_feature_cells_close": 1428,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "combine_vs_pipeline_jun_jul_joined_cache": {
+          "ok": true,
+          "n_common_wings": 21,
+          "n_left": 21,
+          "n_right": 21,
+          "n_feature_cells_checked": 1428,
+          "n_feature_cells_close": 1428,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "api_prod_joined_vs_pipeline_joined": {
+          "ok": true,
+          "n_common_wings": 21,
+          "n_left": 21,
+          "n_right": 21,
+          "n_feature_cells_checked": 1428,
+          "n_feature_cells_close": 1428,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-07-20",
+        "api_serving_prod": {
+          "10m": 0.592696031398213,
+          "15m": 0.5903504597658041,
+          "20m": 0.6085758410116996,
+          "30m": 0.6976759789223324
+        },
+        "pipeline_jun_jul": {
+          "10m": 0.592696031398213,
+          "15m": 0.5903504597658041,
+          "20m": 0.6085758410116996,
+          "30m": 0.6976759789223324
+        }
+      },
+      "score_max_abs_diff": {
+        "10m": 0.0,
+        "15m": 0.0,
+        "20m": 0.0,
+        "30m": 0.0
+      },
+      "ok": true
+    },
+    {
+      "window": "aug24_nov_window",
+      "pipeline": "pipeline_aug24_nov",
+      "datetime": "2026-08-24 10:00:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": true,
+          "n_common_wings": 22,
+          "n_left": 22,
+          "n_right": 22,
+          "n_feature_cells_checked": 1496,
+          "n_feature_cells_close": 1496,
+          "n_mismatches": 0,
+          "mismatch_rate": 0.0,
+          "worst": null,
+          "mismatch_samples": [],
+          "cols_compared": 68
+        },
+        "combine_vs_pipeline_aug24_nov_joined_cache": {
+          "ok": null,
+          "note": "no joined cache on disk for aug24_nov (deleted/rebuilt per weekly policy); combine is source of truth"
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-08-24",
+        "api_serving_prod": {
+          "10m": 0.3403340375594484,
+          "15m": 0.4203625072812535,
+          "20m": 0.46693599449470297,
+          "30m": 0.3727678394126395
+        },
+        "pipeline_aug24_nov": {
+          "10m": 0.3655312183348834,
+          "15m": 0.4368384463988104,
+          "20m": 0.4476867044637401,
+          "30m": 0.4053675644935444
+        }
+      },
+      "score_max_abs_diff": {
+        "10m": 0.02519718077543498,
+        "15m": 0.016475939117556904,
+        "20m": 0.019249290030962873,
+        "30m": 0.03259972508090486
+      },
+      "ok": true
+    },
+    {
+      "window": "aug24_nov_window",
+      "pipeline": "pipeline_aug24_nov",
+      "datetime": "2026-08-31 10:00:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": false,
+          "error": "empty",
+          "n_left": 22,
+          "n_right": 0,
+          "combine": 22,
+          "prod_joined": 0
+        },
+        "combine_vs_pipeline_aug24_nov_joined_cache": {
+          "ok": null,
+          "note": "no joined cache on disk for aug24_nov (deleted/rebuilt per weekly policy); combine is source of truth"
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-08-31",
+        "api_serving_prod": null,
+        "pipeline_aug24_nov": {
+          "10m": 0.28750797095198327,
+          "15m": 0.33584068045969256,
+          "20m": 0.34609575008734306,
+          "30m": 0.3358876486099348
+        }
+      },
+      "ok": false
+    },
+    {
+      "window": "aug24_nov_window",
+      "pipeline": "pipeline_aug24_nov",
+      "datetime": "2026-09-07 10:00:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": false,
+          "error": "empty",
+          "n_left": 22,
+          "n_right": 0,
+          "combine": 22,
+          "prod_joined": 0
+        },
+        "combine_vs_pipeline_aug24_nov_joined_cache": {
+          "ok": null,
+          "note": "no joined cache on disk for aug24_nov (deleted/rebuilt per weekly policy); combine is source of truth"
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-09-07",
+        "api_serving_prod": null,
+        "pipeline_aug24_nov": {
+          "10m": 0.3516979836496718,
+          "15m": 0.22526826601422548,
+          "20m": 0.27102029636094976,
+          "30m": 0.18111773321254263
+        }
+      },
+      "ok": false
+    },
+    {
+      "window": "aug24_nov_window",
+      "pipeline": "pipeline_aug24_nov",
+      "datetime": "2026-09-21 10:00:00",
+      "n_combine_rows": 22,
+      "comparisons": {
+        "combine_vs_api_prod_joined_cache": {
+          "ok": false,
+          "error": "empty",
+          "n_left": 22,
+          "n_right": 0,
+          "combine": 22,
+          "prod_joined": 0
+        },
+        "combine_vs_pipeline_aug24_nov_joined_cache": {
+          "ok": null,
+          "note": "no joined cache on disk for aug24_nov (deleted/rebuilt per weekly policy); combine is source of truth"
+        }
+      },
+      "model_scores_on_combine_CE_wing0": {
+        "week": "2026-09-21",
+        "api_serving_prod": null,
+        "pipeline_aug24_nov": {
+          "10m": 0.3932563888845262,
+          "15m": 0.40018026539429036,
+          "20m": 0.37383373145270926,
+          "30m": 0.4647245473078253
+        }
+      },
+      "ok": false
+    }
+  ],
+  "summary": {
+    "schema_ok": true,
+    "n_timestamps": 8,
+    "n_value_comparisons_ok": 13,
+    "n_value_comparisons_fail": 0,
+    "note": "Feature values are validated against combine parquet (pipeline source of truth). API historical replay uses prod joined cache; jun/jul has its own joined cache; aug24_nov currently has no joined cache on disk after weekly from-raw cache delete."
+  }
+}

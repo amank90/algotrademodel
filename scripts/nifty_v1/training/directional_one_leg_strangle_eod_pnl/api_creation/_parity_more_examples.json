@@ -1,0 +1,643 @@
+{
+  "n_compared": 14,
+  "n_api_entered": 10,
+  "n_match_side_wing_strike": 10,
+  "n_match_preds": 10,
+  "n_match_exit_reason": 7,
+  "n_fill_return_matches_bt": 7,
+  "note": "API decide datetime = backtest signal_bar. entry_premium differs (signal vs fill T+1). Using tape fill premium, exit returns match backtest within ~0.05pp.",
+  "examples": [
+    {
+      "trade_date": "2026-05-18",
+      "oot_week": "2026-05-18",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "10:37",
+        "entry_clock": "10:38",
+        "side": "CE",
+        "wing_k": 5.0,
+        "strike": 23700.0,
+        "entry_premium_fill": 162.25,
+        "exit_clock": "10:43",
+        "exit_premium": 159.55,
+        "exit_reason": "rev_spot",
+        "exit_return_pct": -2.6425652937163,
+        "rank_score": 0.6486622854240254,
+        "pred": {
+          "10m": 0.6145105128521661,
+          "15m": 0.6216619303299162,
+          "20m": 0.6525069863282271,
+          "30m": 0.705969712185792
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "CE",
+        "wing_k": 5,
+        "strike": 23700.0,
+        "entry_premium_signal": 165.9,
+        "rank_score": 0.6486622854240254,
+        "pred": {
+          "10m": 0.6145105128521661,
+          "15m": 0.6216619303299162,
+          "20m": 0.6525069863282271,
+          "30m": 0.705969712185792
+        },
+        "exit_action": "exit",
+        "exit_reason": "rev_spot",
+        "exit_premium": 151.7,
+        "premium_return_pct_vs_signal_entry": -9.469230100252213
+      },
+      "lag1_check": {
+        "tape_fill_premium": 162.25,
+        "bt_entry_premium": 162.25,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": -7.43263650928715,
+        "return_using_signal_premium": -9.469230100252213,
+        "bt_exit_return_pct": -2.6425652937163,
+        "fill_return_matches_bt": false
+      }
+    },
+    {
+      "trade_date": "2026-05-21",
+      "oot_week": "2026-05-18",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "11:25",
+        "entry_clock": "11:26",
+        "side": "PE",
+        "wing_k": 8.0,
+        "strike": 23300.0,
+        "entry_premium_fill": 128.5,
+        "exit_clock": "11:28",
+        "exit_premium": 122.8,
+        "exit_reason": "rev_spot",
+        "exit_return_pct": -5.386685250788851,
+        "rank_score": 0.7160247772913557,
+        "pred": {
+          "10m": 0.69025325998834,
+          "15m": 0.7129142908582147,
+          "20m": 0.7533718932418607,
+          "30m": 0.7075596650770077
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 8,
+        "strike": 23300.0,
+        "entry_premium_signal": 127.15,
+        "rank_score": 0.7160247772913557,
+        "pred": {
+          "10m": 0.69025325998834,
+          "15m": 0.7129142908582147,
+          "20m": 0.7533718932418607,
+          "30m": 0.7075596650770077
+        },
+        "exit_action": "exit",
+        "exit_reason": "rev_spot",
+        "exit_premium": 118.3,
+        "premium_return_pct_vs_signal_entry": -7.886051457224297
+      },
+      "lag1_check": {
+        "tape_fill_premium": 128.5,
+        "bt_entry_premium": 128.5,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": -8.853785546973292,
+        "return_using_signal_premium": -7.886051457224297,
+        "bt_exit_return_pct": -5.386685250788851,
+        "fill_return_matches_bt": false
+      }
+    },
+    {
+      "trade_date": "2026-05-21",
+      "entry_i": 2,
+      "signal_bar": "11:42",
+      "ok": false,
+      "error": "API did not enter: http=200 result={'action': 'no_entry', 'cooldown_minutes': 15, 'entries_remaining': 1, 'entries_today': 1, 'free_at': '2026-05-21 11:43:00', 'max_entries_per_day': 2, 'message': 'in cooldown period \u2014 next entry allowed at 2026-05-21 11:43:00 (15m after last exit; 1m remaining)', 'minutes_remaining': 1, 'reason': 'in_cooldown_period'}",
+      "backtest": {
+        "side": "PE",
+        "wing_k": 10.0,
+        "strike": 23250.0,
+        "entry_premium": 112.25,
+        "exit_reason": "rev_spot"
+      },
+      "api": {
+        "action": "no_entry",
+        "cooldown_minutes": 15,
+        "entries_remaining": 1,
+        "entries_today": 1,
+        "free_at": "2026-05-21 11:43:00",
+        "max_entries_per_day": 2,
+        "message": "in cooldown period \u2014 next entry allowed at 2026-05-21 11:43:00 (15m after last exit; 1m remaining)",
+        "minutes_remaining": 1,
+        "reason": "in_cooldown_period"
+      }
+    },
+    {
+      "trade_date": "2026-06-09",
+      "oot_week": "2026-06-08",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "10:42",
+        "entry_clock": "10:43",
+        "side": "PE",
+        "wing_k": 5.0,
+        "strike": 22900.0,
+        "entry_premium_fill": 89.85,
+        "exit_clock": "10:49",
+        "exit_premium": 101.55,
+        "exit_reason": "take_profit",
+        "exit_return_pct": 11.897108779973268,
+        "rank_score": 0.6890584437551956,
+        "pred": {
+          "10m": 0.6529909229684695,
+          "15m": 0.6860217978811983,
+          "20m": 0.713504358997052,
+          "30m": 0.7037166951740627
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 5,
+        "strike": 22900.0,
+        "entry_premium_signal": 91.65,
+        "rank_score": 0.6890584437551956,
+        "pred": {
+          "10m": 0.6529909229684695,
+          "15m": 0.6860217978811983,
+          "20m": 0.713504358997052,
+          "30m": 0.7037166951740627
+        },
+        "exit_action": "exit",
+        "exit_reason": "take_profit",
+        "exit_premium": 101.55,
+        "premium_return_pct_vs_signal_entry": 9.699456889040881
+      },
+      "lag1_check": {
+        "tape_fill_premium": 89.85,
+        "bt_entry_premium": 89.85,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": 11.897108779973276,
+        "return_using_signal_premium": 9.699456889040881,
+        "bt_exit_return_pct": 11.897108779973268,
+        "fill_return_matches_bt": true
+      }
+    },
+    {
+      "trade_date": "2026-06-09",
+      "oot_week": "2026-06-08",
+      "entry_i": 2,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "11:04",
+        "entry_clock": "11:05",
+        "side": "PE",
+        "wing_k": 5.0,
+        "strike": 22900.0,
+        "entry_premium_fill": 91.4,
+        "exit_clock": "11:20",
+        "exit_premium": 95.05,
+        "exit_reason": "hold_15m",
+        "exit_return_pct": 2.958674896850534,
+        "rank_score": 0.6996883197553152,
+        "pred": {
+          "10m": 0.6726583802392638,
+          "15m": 0.688539777399151,
+          "20m": 0.7186148343193471,
+          "30m": 0.7189402870634993
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 5,
+        "strike": 22900.0,
+        "entry_premium_signal": 93.15,
+        "rank_score": 0.6996883197553152,
+        "pred": {
+          "10m": 0.6726583802392638,
+          "15m": 0.688539777399151,
+          "20m": 0.7186148343193471,
+          "30m": 0.7189402870634993
+        },
+        "exit_action": "exit",
+        "exit_reason": "hold_15m",
+        "exit_premium": 95.05,
+        "premium_return_pct_vs_signal_entry": 1.0244002745264602
+      },
+      "lag1_check": {
+        "tape_fill_premium": 91.4,
+        "bt_entry_premium": 91.4,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": 2.9586748968505328,
+        "return_using_signal_premium": 1.0244002745264602,
+        "bt_exit_return_pct": 2.958674896850534,
+        "fill_return_matches_bt": true
+      }
+    },
+    {
+      "trade_date": "2026-06-12",
+      "oot_week": "2026-06-08",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": false,
+      "backtest": {
+        "signal_bar": "11:08",
+        "entry_clock": "11:09",
+        "side": "PE",
+        "wing_k": 6.0,
+        "strike": 23050.0,
+        "entry_premium_fill": NaN,
+        "exit_clock": "11:24",
+        "exit_premium": NaN,
+        "exit_reason": "hold_15m_feat",
+        "exit_return_pct": -1.4180124998092651,
+        "rank_score": 0.6683810790119584,
+        "pred": {
+          "10m": 0.6087383470568473,
+          "15m": 0.6342524831187893,
+          "20m": 0.7025616772348,
+          "30m": 0.7279718086373973
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 6,
+        "strike": 23050.0,
+        "entry_premium_signal": 109.9,
+        "rank_score": 0.6683810790119584,
+        "pred": {
+          "10m": 0.6087383470568473,
+          "15m": 0.6342524831187893,
+          "20m": 0.7025616772348,
+          "30m": 0.7279718086373973
+        },
+        "exit_action": "exit",
+        "exit_reason": "hold_15m",
+        "exit_premium": 107.55,
+        "premium_return_pct_vs_signal_entry": -3.1120557358792933
+      },
+      "lag1_check": {
+        "tape_fill_premium": NaN,
+        "bt_entry_premium": NaN,
+        "fill_premium_matches_bt": false,
+        "return_using_fill_premium": NaN,
+        "return_using_signal_premium": -3.1120557358792933,
+        "bt_exit_return_pct": -1.4180124998092651,
+        "fill_return_matches_bt": false
+      }
+    },
+    {
+      "trade_date": "2026-06-12",
+      "entry_i": 2,
+      "signal_bar": "11:38",
+      "ok": false,
+      "error": "API did not enter: http=200 result={'action': 'no_entry', 'cooldown_minutes': 15, 'entries_remaining': 1, 'entries_today': 1, 'free_at': '2026-06-12 11:39:00', 'max_entries_per_day': 2, 'message': 'in cooldown period \u2014 next entry allowed at 2026-06-12 11:39:00 (15m after last exit; 1m remaining)', 'minutes_remaining': 1, 'reason': 'in_cooldown_period'}",
+      "backtest": {
+        "side": "PE",
+        "wing_k": 5.0,
+        "strike": 23100.0,
+        "entry_premium": 120.4,
+        "exit_reason": "rev_spot"
+      },
+      "api": {
+        "action": "no_entry",
+        "cooldown_minutes": 15,
+        "entries_remaining": 1,
+        "entries_today": 1,
+        "free_at": "2026-06-12 11:39:00",
+        "max_entries_per_day": 2,
+        "message": "in cooldown period \u2014 next entry allowed at 2026-06-12 11:39:00 (15m after last exit; 1m remaining)",
+        "minutes_remaining": 1,
+        "reason": "in_cooldown_period"
+      }
+    },
+    {
+      "trade_date": "2026-07-21",
+      "oot_week": "2026-07-20",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "12:31",
+        "entry_clock": "12:32",
+        "side": "PE",
+        "wing_k": 3.0,
+        "strike": 24000.0,
+        "entry_premium_fill": 92.6,
+        "exit_clock": "12:47",
+        "exit_premium": 96.8,
+        "exit_reason": "hold_15m",
+        "exit_return_pct": 3.495481555505426,
+        "rank_score": 0.6452925191491897,
+        "pred": {
+          "10m": 0.6051828468507242,
+          "15m": 0.6284325172211676,
+          "20m": 0.6086438748483525,
+          "30m": 0.7389108376765148
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 3,
+        "strike": 24000.0,
+        "entry_premium_signal": 94.3,
+        "rank_score": 0.6452925191491897,
+        "pred": {
+          "10m": 0.6051828468507242,
+          "15m": 0.6284325172211676,
+          "20m": 0.6086438748483525,
+          "30m": 0.7389108376765148
+        },
+        "exit_action": "exit",
+        "exit_reason": "hold_15m",
+        "exit_premium": 96.8,
+        "premium_return_pct_vs_signal_entry": 1.6297093535504015
+      },
+      "lag1_check": {
+        "tape_fill_premium": 92.6,
+        "bt_entry_premium": 92.6,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": 3.495481555505431,
+        "return_using_signal_premium": 1.6297093535504015,
+        "bt_exit_return_pct": 3.495481555505426,
+        "fill_return_matches_bt": true
+      }
+    },
+    {
+      "trade_date": "2026-07-21",
+      "oot_week": "2026-07-20",
+      "entry_i": 2,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": false,
+      "backtest": {
+        "signal_bar": "13:04",
+        "entry_clock": "13:05",
+        "side": "PE",
+        "wing_k": 7.0,
+        "strike": 23800.0,
+        "entry_premium_fill": 51.6,
+        "exit_clock": "13:20",
+        "exit_premium": 49.5,
+        "exit_reason": "hold_15m",
+        "exit_return_pct": -5.024297119055882,
+        "rank_score": 0.6537482973742413,
+        "pred": {
+          "10m": 0.603508263752818,
+          "15m": 0.6481292782980926,
+          "20m": 0.6416051493454975,
+          "30m": 0.7217504981005572
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 7,
+        "strike": 23800.0,
+        "entry_premium_signal": 52.8,
+        "rank_score": 0.6537482973742413,
+        "pred": {
+          "10m": 0.603508263752818,
+          "15m": 0.6481292782980926,
+          "20m": 0.6416051493454975,
+          "30m": 0.7217504981005572
+        },
+        "exit_action": "exit",
+        "exit_reason": "rev_spot",
+        "exit_premium": 49.5,
+        "premium_return_pct_vs_signal_entry": -7.182835820895517
+      },
+      "lag1_check": {
+        "tape_fill_premium": 51.6,
+        "bt_entry_premium": 51.6,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": -5.024297119055888,
+        "return_using_signal_premium": -7.182835820895517,
+        "bt_exit_return_pct": -5.024297119055882,
+        "fill_return_matches_bt": true
+      }
+    },
+    {
+      "trade_date": "2026-07-22",
+      "entry_i": 1,
+      "signal_bar": "10:51",
+      "ok": false,
+      "error": "incomplete wings at 2026-07-22 10:51:00: 21"
+    },
+    {
+      "trade_date": "2026-07-24",
+      "oot_week": "2026-07-20",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "13:03",
+        "entry_clock": "13:04",
+        "side": "CE",
+        "wing_k": 4.0,
+        "strike": 24000.0,
+        "entry_premium_fill": 132.35,
+        "exit_clock": "13:19",
+        "exit_premium": 137.95,
+        "exit_reason": "hold_15m",
+        "exit_return_pct": 3.194078718609452,
+        "rank_score": 0.6543827322092123,
+        "pred": {
+          "10m": 0.6595343846712144,
+          "15m": 0.6424077610416308,
+          "20m": 0.6060684256561488,
+          "30m": 0.709520357467855
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "CE",
+        "wing_k": 4,
+        "strike": 24000.0,
+        "entry_premium_signal": 131.25,
+        "rank_score": 0.6543827322092123,
+        "pred": {
+          "10m": 0.6595343846712144,
+          "15m": 0.6424077610416308,
+          "20m": 0.6060684256561488,
+          "30m": 0.709520357467855
+        },
+        "exit_action": "exit",
+        "exit_reason": "hold_15m",
+        "exit_premium": 137.95,
+        "premium_return_pct_vs_signal_entry": 4.058943378346358
+      },
+      "lag1_check": {
+        "tape_fill_premium": 132.35,
+        "bt_entry_premium": 132.35,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": 3.194078718609461,
+        "return_using_signal_premium": 4.058943378346358,
+        "bt_exit_return_pct": 3.194078718609452,
+        "fill_return_matches_bt": true
+      }
+    },
+    {
+      "trade_date": "2026-08-19",
+      "oot_week": "2026-08-17",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": true,
+      "backtest": {
+        "signal_bar": "09:49",
+        "entry_clock": "09:50",
+        "side": "PE",
+        "wing_k": 10.0,
+        "strike": 23600.0,
+        "entry_premium_fill": 30.3,
+        "exit_clock": "10:05",
+        "exit_premium": 31.4,
+        "exit_reason": "hold_15m",
+        "exit_return_pct": 2.5992151453951458,
+        "rank_score": 0.6719817371385729,
+        "pred": {
+          "10m": 0.6425074629147144,
+          "15m": 0.6260038501160963,
+          "20m": 0.6608538955054151,
+          "30m": 0.7585617400180656
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "PE",
+        "wing_k": 10,
+        "strike": 23600.0,
+        "entry_premium_signal": 31.2,
+        "rank_score": 0.6719817371385729,
+        "pred": {
+          "10m": 0.6425074629147144,
+          "15m": 0.6260038501160963,
+          "20m": 0.6608538955054151,
+          "30m": 0.7585617400180656
+        },
+        "exit_action": "exit",
+        "exit_reason": "hold_15m",
+        "exit_premium": 31.4,
+        "premium_return_pct_vs_signal_entry": -0.36037759918355894
+      },
+      "lag1_check": {
+        "tape_fill_premium": 30.3,
+        "bt_entry_premium": 30.3,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": 2.5992151453951395,
+        "return_using_signal_premium": -0.36037759918355894,
+        "bt_exit_return_pct": 2.5992151453951458,
+        "fill_return_matches_bt": true
+      }
+    },
+    {
+      "trade_date": "2026-08-19",
+      "entry_i": 2,
+      "signal_bar": "10:19",
+      "ok": false,
+      "error": "API did not enter: http=200 result={'action': 'no_entry', 'cooldown_minutes': 15, 'entries_remaining': 1, 'entries_today': 1, 'free_at': '2026-08-19 10:20:00', 'max_entries_per_day': 2, 'message': 'in cooldown period \u2014 next entry allowed at 2026-08-19 10:20:00 (15m after last exit; 1m remaining)', 'minutes_remaining': 1, 'reason': 'in_cooldown_period'}",
+      "backtest": {
+        "side": "PE",
+        "wing_k": 9.0,
+        "strike": 23600.0,
+        "entry_premium": 33.7,
+        "exit_reason": "hold_15m"
+      },
+      "api": {
+        "action": "no_entry",
+        "cooldown_minutes": 15,
+        "entries_remaining": 1,
+        "entries_today": 1,
+        "free_at": "2026-08-19 10:20:00",
+        "max_entries_per_day": 2,
+        "message": "in cooldown period \u2014 next entry allowed at 2026-08-19 10:20:00 (15m after last exit; 1m remaining)",
+        "minutes_remaining": 1,
+        "reason": "in_cooldown_period"
+      }
+    },
+    {
+      "trade_date": "2026-08-20",
+      "oot_week": "2026-08-17",
+      "entry_i": 1,
+      "ok": true,
+      "match_side_wing_strike": true,
+      "match_preds": true,
+      "match_exit_reason": false,
+      "backtest": {
+        "signal_bar": "13:59",
+        "entry_clock": "14:00",
+        "side": "CE",
+        "wing_k": 6.0,
+        "strike": 24550.0,
+        "entry_premium_fill": 65.85,
+        "exit_clock": "14:15",
+        "exit_premium": 67.45,
+        "exit_reason": "hold_15m",
+        "exit_return_pct": 1.4105629785771578,
+        "rank_score": 0.6699573369110454,
+        "pred": {
+          "10m": 0.6207493136721917,
+          "15m": 0.6499173488055026,
+          "20m": 0.6788173306086067,
+          "30m": 0.7303453545578807
+        }
+      },
+      "api": {
+        "action": "enter",
+        "side": "CE",
+        "wing_k": 6,
+        "strike": 24550.0,
+        "entry_premium_signal": 66.0,
+        "rank_score": 0.6699573369110454,
+        "pred": {
+          "10m": 0.6207493136721917,
+          "15m": 0.6499173488055026,
+          "20m": 0.6788173306086067,
+          "30m": 0.7303453545578807
+        },
+        "exit_action": null,
+        "exit_reason": null,
+        "exit_premium": null,
+        "premium_return_pct_vs_signal_entry": null
+      },
+      "lag1_check": {
+        "tape_fill_premium": 65.85,
+        "bt_entry_premium": 65.85,
+        "fill_premium_matches_bt": true,
+        "return_using_fill_premium": 1.4105629785771567,
+        "return_using_signal_premium": 1.1800844263530896,
+        "bt_exit_return_pct": 1.4105629785771578,
+        "fill_return_matches_bt": true
+      }
+    }
+  ]
+}

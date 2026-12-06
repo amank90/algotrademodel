@@ -1,0 +1,1710 @@
+<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head><meta charset='utf-8'>
+<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
+<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;}h1{font-size:18pt;}h2{font-size:14pt;}h3{font-size:12pt;}pre{font-family:Consolas,monospace;font-size:8pt;background:#f3f3f3;padding:8px;white-space:pre-wrap;word-wrap:break-word;}table{border-collapse:collapse;width:100%;margin:8px 0;}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top;}code{font-family:Consolas,monospace;}</style></head><body>
+<h1>Strangle leak-safe week60 backtest (p120 + path + 5m SL)</h1>
+<p>&nbsp;</p>
+<p>Documentation for notebook</p>
+<p><code>backtest/backtest_strangle_month_adaptive_5m_sl.ipynb</code>.</p>
+<p>&nbsp;</p>
+<p><b>What this stack does:</b> short-strangle entries scored by the <b>120m forward entry model</b>, held with <b>hourly path-model exits</b>, plus a <b>5-minute hard stop</b> and optional same-day re-entry.</p>
+<p>&nbsp;</p>
+<p><b>Locked iteration (recommended):</b> leak-safe <b>week lookback 60d</b> entry thr (<code>a=0.70</code>).</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Pricing</th>
+<th>ALL sum_ret</th>
+<th>Unseen</th>
+<th>MDD</th>
+<th>n / SL</th>
+</tr>
+<tr>
+<td>No lag (fills at decision minute)</td>
+<td>≈ 82.34</td>
+<td>≈ 21.97</td>
+<td>≈ −6.30%</td>
+<td>324 / 6</td>
+</tr>
+<tr>
+<td>+1m fill lag (entry+path only; SL no lag)</td>
+<td>≈ 88.80</td>
+<td>≈ 21.98</td>
+<td>≈ −5.04%</td>
+<td>324 / 6</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Same trade decisions in both columns; only option fill timestamps differ (see §3.3).</p>
+<p>&nbsp;</p>
+<p>&gt; <b>Prior lock (week45 <code>a=0.55</code>):</b> ALL ≈ 81.8%, UNSEEN ≈ 21.8% — saved as <code>best_params_week45_818.json</code>. The only change vs that lock is thr lookback <b>45→60d</b> and shrink <b><code>a</code> 0.55→0.70</b>.</p>
+<p>&gt;</p>
+<p>&gt; The older <b>calendar-month map</b> (~92 ALL) fits thr on all TUNE months of that calendar month (including future years of the same month). That is <b>not leak-safe</b>. Prefer the week60 lock below.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>1. Models used in this backtest</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Role</th>
+<th>Used here?</th>
+<th>Model directory</th>
+</tr>
+<tr>
+<td>Entry 120m</td>
+<td>Yes — entry gate (p120)</td>
+<td>data/models/v1/nifty/strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m/{YYYY-MM-DD}/</td>
+</tr>
+<tr>
+<td>Path hold / exit</td>
+<td>Yes — p_path at each path checkpoint</td>
+<td>data/models/v1/nifty/strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m/{YYYY-MM-DD}/</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Scored book (precomputed probs + path steps + trend/S-R columns):</p>
+<p>&nbsp;</p>
+<p><code>data/backtests/v1/nifty/strangle_fwd_path_3model_rolling_6m_sl_finetune_trend/scored_book_trend/</code></p>
+<p>&nbsp;</p>
+<p>Locked outputs:</p>
+<p>&nbsp;</p>
+<p><code>data/backtests/v1/nifty/strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl/</code></p>
+<p>&nbsp;</p>
+<p>Both live models are <b>LightGBM binary classifiers</b>, trained with <b>rolling 6-month windows</b>, one week folder per OOT Monday (~232 weeks, 2022-01-03 → 2026-11-02). Each week saves <code>lgbm_binary_pos.pkl</code>, <code>features.csv</code>, and <code>chosen_threshold.json</code> (Val-chosen thr; this backtest <b>does not</b> use weekly Val thr for entry — it uses the <b>week60 walk-forward thr</b> below).</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>2. How the two models are trained</h2>
+<p>&nbsp;</p>
+<h3>2.1 Entry model (120m)</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+<tr>
+<td>Config</td>
+<td>cfg_entry_120m in train_strangle_new_strategy_lib.py</td>
+</tr>
+<tr>
+<td>Combine</td>
+<td>combine_data_strangle_fwd_0945_1315_lean_5m</td>
+</tr>
+<tr>
+<td>Row grain</td>
+<td>One row per (Datetime, wing/strike pair) in 09:45–13:15 (5m)</td>
+</tr>
+<tr>
+<td>Continuous target</td>
+<td>return_120m_pct — capital return of short strangle from entry → +120m</td>
+</tr>
+<tr>
+<td>Binary label</td>
+<td>y_pos_120m = 1 if return_120m_pct &gt; 0.15 (train rebuild; combine may store thr=0)</td>
+</tr>
+<tr>
+<td>Time column</td>
+<td>Datetime</td>
+</tr>
+<tr>
+<td>Features</td>
+<td>Lean spot / IV / Greeks / session / wing winrates (~114 selected per week)</td>
+</tr>
+<tr>
+<td>Output score</td>
+<td>p120 = P(positive 120m trade)</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Example rows (FWD combine, 2024-04-05, wing_k=1):</b></p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Datetime</th>
+<th>wing_k</th>
+<th>pe</th>
+<th>ce</th>
+<th>return_120m_pct</th>
+<th>y_pos_120m</th>
+<th>path_eff_1h</th>
+<th>move_vs_r5</th>
+<th>pair_iv_mean</th>
+<th>vix_close</th>
+</tr>
+<tr>
+<td>09:45</td>
+<td>1</td>
+<td>22400</td>
+<td>22500</td>
+<td>0.379</td>
+<td>1</td>
+<td>0.075</td>
+<td>0.187</td>
+<td>0.124</td>
+<td>11.59</td>
+</tr>
+<tr>
+<td>10:00</td>
+<td>1</td>
+<td>22400</td>
+<td>22500</td>
+<td>0.376</td>
+<td>1</td>
+<td>0.065</td>
+<td>0.185</td>
+<td>0.123</td>
+<td>11.61</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Interpretation: at 09:45 the short strangle later earned ~0.38% of capital by +120m → label <b>1</b> under thr 0.15. Features such as <code>path_eff_1h</code>, <code>move_vs_r5</code>, IV, VIX are inputs (plus many others in <code>features.csv</code>).</p>
+<p>&nbsp;</p>
+<p>Sample entry-model feature names (from a week’s <code>features.csv</code>):</p>
+<p><code>wing_k</code>, <code>tte_days</code>, <code>day_of_week</code>, <code>minutes_left_session</code>, <code>vix_close</code>, <code>pair_iv_mean</code>, <code>pe_IV</code>, <code>ce_IV</code>, <code>abs_delta_sum</code>, …</p>
+<p>&nbsp;</p>
+<h3>2.2 Path model (hourly hold / exit)</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+<tr>
+<td>Config</td>
+<td>cfg_path_hold</td>
+</tr>
+<tr>
+<td>Combine</td>
+<td>combine_data_strangle_path_hourly_0945_1400_lean_5m</td>
+</tr>
+<tr>
+<td>Row grain</td>
+<td>One row per (entry, path horizon step)</td>
+</tr>
+<tr>
+<td>Horizons (this scored book)</td>
+<td>180 / 240 / 300 / 360m (clip to EOD 15:15); first check = entry+120m</td>
+</tr>
+<tr>
+<td>Prediction clock</td>
+<td>pred_datetime = exit_datetime − 60m (60m decision lead)</td>
+</tr>
+<tr>
+<td>Continuous target</td>
+<td>return_to_exit_pct — capital return entry → that step’s exit</td>
+</tr>
+<tr>
+<td>Binary label</td>
+<td>y_pos_exit = 1 if return_to_exit_pct &gt; 0.2 (train)</td>
+</tr>
+<tr>
+<td>Features</td>
+<td>entry__* + pred__* lean features + path state (return_to_pred_pct, horizon mins, …) ~237 cols</td>
+</tr>
+<tr>
+<td>Output score</td>
+<td>p_path = P(hold to that exit still positive)</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>What <code>pred_datetime = exit_datetime − 60m</code> means</b></p>
+<p>&nbsp;</p>
+<p>The path model does <b>not</b> score at entry. For each hold horizon it scores <b>60 minutes before</b> that horizon’s exit, asking whether entry→exit is still likely profitable.</p>
+<p>&nbsp;</p>
+<li>Features / <code>p_path</code> are computed at <b><code>pred_datetime</code></b> (info available then only).</li>
+<li>The label / realized exit PnL for that step is at <b><code>exit_datetime</code></b>.</li>
+<li>In <b>this backtest’s scored book</b>, path steps start at <b>horizon 180m</b> (no 120m step). So the <b>first</b> path prediction is <b>120m after entry</b>.</li>
+<p>&nbsp;</p>
+<p><b>Timing example — entry at 09:50</b></p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Step</th>
+<th>pred_datetime (model runs)</th>
+<th>exit_datetime (horizon being judged)</th>
+<th>horizon</th>
+</tr>
+<tr>
+<td>1st path check</td>
+<td>11:50</td>
+<td>12:50</td>
+<td>180m</td>
+</tr>
+<tr>
+<td>Next</td>
+<td>12:50</td>
+<td>13:50</td>
+<td>240m</td>
+</tr>
+<tr>
+<td>Next</td>
+<td>13:50</td>
+<td>14:50</td>
+<td>300m</td>
+</tr>
+<tr>
+<td>…</td>
+<td>…</td>
+<td>… toward EOD 15:15</td>
+<td>…</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>So: enter <b>09:50</b> → first path prediction at <b>11:50</b>, predicting for hold through <b>12:50</b> (not 10:50 / 11:50).</p>
+<p>&nbsp;</p>
+<p>Same for <b>09:45</b> entry: first path score at <b>11:45</b> for exit <b>12:45</b> (180m).</p>
+<p>&nbsp;</p>
+<p><b>Example path steps (entry 2024-04-05 09:45):</b></p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>entry</th>
+<th>pred</th>
+<th>exit</th>
+<th>horizon_min</th>
+<th>return_to_pred_pct</th>
+<th>return_to_exit_pct</th>
+<th>y_pos_exit</th>
+<th>pred__path_eff_1h</th>
+</tr>
+<tr>
+<td>09:45</td>
+<td>11:45</td>
+<td>12:45</td>
+<td>180</td>
+<td>0.379</td>
+<td>0.435</td>
+<td>1</td>
+<td>0.008</td>
+</tr>
+<tr>
+<td>09:45</td>
+<td>12:45</td>
+<td>13:45</td>
+<td>240</td>
+<td>0.435</td>
+<td>0.595</td>
+<td>1</td>
+<td>0.007</td>
+</tr>
+<tr>
+<td>09:45</td>
+<td>13:45</td>
+<td>14:45</td>
+<td>300</td>
+<td>0.595</td>
+<td>0.756</td>
+<td>1</td>
+<td>0.014</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>At each checkpoint the model sees state <b>at pred</b>; if live <code>p_path &lt; thr_path</code> the backtest exits at that step’s <code>exit_datetime</code> using <code>return_to_exit_pct</code>.</p>
+<p>&nbsp;</p>
+<h3>2.3 Feature importance — entry vs path</h3>
+<p>&nbsp;</p>
+<p>Mean <b>LightGBM gain share</b> across all weekly boosters (~<b>232</b> weeks, <code>2022-01-03</code> → <code>2026-11-02</code>). Definitions from <code>feature/combine_lean_0945_1315_5m_lib.py</code> (<code>FEATURE_EXPLAINABILITY</code>); path model prefixes those base cols with <code>entry__</code> / <code>pred__</code> and adds path-state cols (<code>combine_lean_path_hourly_0945_1400_5m_lib.py</code>).</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Model</th>
+<th># features</th>
+<th>Top-25 gain</th>
+<th>Rest</th>
+</tr>
+<tr>
+<td>Entry p120</td>
+<td>~114</td>
+<td>≈ 70.6%</td>
+<td>≈ 29.4%</td>
+</tr>
+<tr>
+<td>Path p_path</td>
+<td>~237</td>
+<td>≈ 56.7%</td>
+<td>≈ 43.3%</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Contrast:</b> entry is driven by <b>strangle structure + premium richness + gamma/vega</b> at the decision bar. Path is dominated by <b>already-realized MTM</b> (<code>return_to_pred_pct</code> / <code>y_pos_to_pred</code>) plus <b>how pair credit has moved since open / overnight</b>, with entry-time structure as context.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h4>A. Entry model (120m) — top 25</h4>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>#</th>
+<th>Feature</th>
+<th>Mean gain</th>
+<th>Definition</th>
+<th>Why useful for short-strangle entry</th>
+</tr>
+<tr>
+<td>1</td>
+<td>abs_delta_sum</td>
+<td>8.32%</td>
+<td>`\</td>
+<td>Δ_PE\</td>
+<td>+ \</td>
+<td>Δ_CE\</td>
+<td> at bar t`</td>
+<td>Total directional exposure of the pair. Nearer ATM (higher sum) → more gamma risk / different +120m win profile for shorts.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>pair_credit_pct_spot</td>
+<td>7.04%</td>
+<td>(PE+CE premium) / spot at t</td>
+<td>How rich the credit is vs spot. Higher credit cushions adverse moves; primary “is this wing worth shorting?” signal.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>ce_Gamma</td>
+<td>5.80%</td>
+<td>CE gamma at t</td>
+<td>Call-side curvature — size of premium bleed if spot runs up.</td>
+</tr>
+<tr>
+<td>4</td>
+<td>pe_Gamma</td>
+<td>5.72%</td>
+<td>PE gamma at t</td>
+<td>Put-side curvature — same for downside runs. Together with CE gamma ≈ convexity tax on the short.</td>
+</tr>
+<tr>
+<td>5</td>
+<td>wing_k</td>
+<td>4.85%</td>
+<td>ATM steps 0…10 (PE −k / CE +k)</td>
+<td>Structural moneyness bucket. Wing 1 dominates fills; deeper wings have different credit/gamma tradeoffs.</td>
+</tr>
+<tr>
+<td>6</td>
+<td>day_of_week</td>
+<td>4.05%</td>
+<td>Mon=0 … Fri=4</td>
+<td>Weekly / expiry-week seasonality in strangle returns.</td>
+</tr>
+<tr>
+<td>7</td>
+<td>vix_close</td>
+<td>3.43%</td>
+<td>India VIX at t</td>
+<td>Vol regime: high VIX → fatter credits but larger adverse paths.</td>
+</tr>
+<tr>
+<td>8</td>
+<td>d_pair_credit_pct_0916</td>
+<td>3.43%</td>
+<td>Pair credit% now − same at 09:16</td>
+<td>Intraday premium expansion/crush since open. Crush into the bar can favor short entry; expansion may mean late.</td>
+</tr>
+<tr>
+<td>9</td>
+<td>d_pair_credit_pct_prior_eod</td>
+<td>2.54%</td>
+<td>Pair credit% now − prior session 15:15</td>
+<td>Overnight reprice of the strangle vs spot.</td>
+</tr>
+<tr>
+<td>10</td>
+<td>ce_Vega</td>
+<td>2.42%</td>
+<td>CE vega at t</td>
+<td>Call sensitivity to IV — how much CE premium moves if vol changes.</td>
+</tr>
+<tr>
+<td>11</td>
+<td>d_pe_gamma_0916</td>
+<td>2.33%</td>
+<td>PE gamma now − 09:16</td>
+<td>Intraday put-convexity change (spot/IV path since open).</td>
+</tr>
+<tr>
+<td>12</td>
+<td>d_pe_gamma_prior_eod</td>
+<td>2.23%</td>
+<td>PE gamma now − prior EOD</td>
+<td>Overnight put-gamma reprice.</td>
+</tr>
+<tr>
+<td>13</td>
+<td>pe_Vega</td>
+<td>2.04%</td>
+<td>PE vega at t</td>
+<td>Put IV-sensitivity (symmetric to CE vega).</td>
+</tr>
+<tr>
+<td>14</td>
+<td>ce_IV</td>
+<td>1.85%</td>
+<td>CE implied vol at t</td>
+<td>Call-side richness level.</td>
+</tr>
+<tr>
+<td>15</td>
+<td>d_pair_credit_pct_30m</td>
+<td>1.73%</td>
+<td>Pair credit% now − 30m earlier</td>
+<td>Recent premium impulse into the decision clock.</td>
+</tr>
+<tr>
+<td>16</td>
+<td>pair_iv_mean</td>
+<td>1.71%</td>
+<td>Mean of PE IV and CE IV</td>
+<td>Overall pair IV level (complements VIX).</td>
+</tr>
+<tr>
+<td>17</td>
+<td>minutes_left_session</td>
+<td>1.42%</td>
+<td>Minutes from bar clock → 15:15</td>
+<td>Time for theta vs gap risk before EOD; morning vs midday clocks differ.</td>
+</tr>
+<tr>
+<td>18</td>
+<td>d_vix_prior_eod</td>
+<td>1.36%</td>
+<td>VIX now − prior EOD VIX</td>
+<td>Overnight vol regime shift.</td>
+</tr>
+<tr>
+<td>19</td>
+<td>tte_days</td>
+<td>1.25%</td>
+<td>Calendar days TradeDate → ExpiryDate</td>
+<td>Theta/gamma profile of the expiry chosen.</td>
+</tr>
+<tr>
+<td>20</td>
+<td>pe_IV</td>
+<td>1.25%</td>
+<td>PE implied vol at t</td>
+<td>Put-side richness (skew vs CE).</td>
+</tr>
+<tr>
+<td>21</td>
+<td>d_vix_0916</td>
+<td>1.24%</td>
+<td>VIX now − VIX at 09:16</td>
+<td>Intraday VIX build/crush since open.</td>
+</tr>
+<tr>
+<td>22</td>
+<td>move_vs_r5</td>
+<td>1.21%</td>
+<td>`\</td>
+<td>spot_t − yday 15:15\</td>
+<td>/ (yday × normal-day range)`</td>
+<td>How stretched spot is vs a typical day — adverse for shorts when extreme.</td>
+</tr>
+<tr>
+<td>23</td>
+<td>is_expiry_day</td>
+<td>1.13%</td>
+<td>1 if TradeDate == ExpiryDate</td>
+<td>Expiry-day pin / vol behavior differs sharply.</td>
+</tr>
+<tr>
+<td>24</td>
+<td>d_pair_credit_pct_15m</td>
+<td>1.12%</td>
+<td>Pair credit% Δ over 15m</td>
+<td>Shorter-horizon premium momentum.</td>
+</tr>
+<tr>
+<td>25</td>
+<td>d_pair_iv_prior_eod</td>
+<td>1.08%</td>
+<td>Pair IV mean now − prior EOD</td>
+<td>Overnight IV reprice of the pair.</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Entry clusters</b></p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Cluster</th>
+<th>Top features</th>
+<th>Role for short entry</th>
+</tr>
+<tr>
+<td>Structure / moneyness</td>
+<td>abs_delta_sum, wing_k, tte_days, day_of_week, minutes_left_session, is_expiry_day</td>
+<td>Which wing/time/day is shortable</td>
+</tr>
+<tr>
+<td>Premium richness</td>
+<td>pair_credit_pct_spot, d_pair_credit_pct_*, pair_iv_mean, pe_IV, ce_IV</td>
+<td>Is credit fat enough vs risk?</td>
+</tr>
+<tr>
+<td>Convexity / vega</td>
+<td>ce_Gamma, pe_Gamma, d_pe_gamma_*, ce_Vega, pe_Vega</td>
+<td>Blow-up risk if spot or IV runs</td>
+</tr>
+<tr>
+<td>Macro vol / spot stretch</td>
+<td>vix_close, d_vix_*, move_vs_r5</td>
+<td>Regime filter</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Entry — remaining ~89 features (≈29% gain), brief</b></p>
+<p>&nbsp;</p>
+<li><b>More IV/Greek/spot deltas:</b> <code>d_pair_iv_*</code>, <code>d_ce/pe_iv_*</code>, <code>d_ce/pe_vega_*</code>, <code>d_abs_delta_sum_*</code>, <code>d_spot_pct_*</code>, shorter 5m/15m credit &amp; IV moves — local impulses; lower average gain than open/EOD credit &amp; gamma.</li>
+<li><b>Path / VWAP / range:</b> <code>path_eff</code>, <code>path_eff_1h/30m</code>, <code>dist_vwap_pct</code>, <code>range_loc*</code>, <code>break_*_age_min</code> — trend quality; used more as secondary filters (BT also hard-filters sess/roll15 breaks + <code>sr_mins_15</code>).</li>
+<li><b>OI:</b> <code>pe_OI</code>, <code>ce_OI</code>, <code>pair_oi_sum</code>, <code>d_*_oi_*</code>, <code>oi_1h_used_day_open</code> — positioning; modest gain.</li>
+<li><b>Wing winrates:</b> <code>wing_winrate_{3,7}d_{90,120,180}m</code> — historical hit rate at same clock+wing; mild persistence.</li>
+<li><b>Break flags / thrust:</b> <code>broke_sess_*</code>, <code>broke_roll*</code>, <code>false_break_*</code>, <code>mins_above/below_*</code>, <code>extension_from_break_pct</code>, <code>break_*_thrust</code> — sparse binaries; continuous ages/VWAP already dominate.</li>
+<li><b>Constants / rare:</b> <code>is_next_nearest_expiry</code> near-zero gain in this book.</li>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h4>B. Path model (hourly hold) — top 25</h4>
+<p>&nbsp;</p>
+<p>Path rows concatenate <b>entry snapshot</b> (<code>entry__*</code>), <b>prediction-bar</b> lean features (<code>pred__*</code>, scored 60m before the horizon exit), and <b>path state</b>.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>#</th>
+<th>Feature</th>
+<th>Mean gain</th>
+<th>Definition</th>
+<th>Why useful for hold / exit</th>
+</tr>
+<tr>
+<td>1</td>
+<td>return_to_pred_pct</td>
+<td>13.03%</td>
+<td>Capital return already earned entry → pred clock (with slip)</td>
+<td>Dominant path-state: if MTM is already deep green/red, P(still positive at exit) shifts hard.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>pred__d_pair_credit_pct_0916</td>
+<td>5.27%</td>
+<td>At pred: pair credit% vs 09:16</td>
+<td>How much short credit has crushed/expanded since open as of the check. Crush while short = good; expansion = stress.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>y_pos_to_pred</td>
+<td>4.04%</td>
+<td>1 if return_to_pred_pct &gt; 0</td>
+<td>Binary “am I winning so far?” — coarse companion to #1.</td>
+</tr>
+<tr>
+<td>4</td>
+<td>entry__abs_delta_sum</td>
+<td>3.40%</td>
+<td>`\</td>
+<td>Δ\</td>
+<td>` sum at entry</td>
+<td>Remembers how tight/ATM the original short was.</td>
+</tr>
+<tr>
+<td>5</td>
+<td>entry__ce_Gamma</td>
+<td>2.76%</td>
+<td>CE gamma at entry</td>
+<td>Entry convexity risk carried into the hold.</td>
+</tr>
+<tr>
+<td>6</td>
+<td>pred__d_pair_credit_pct_prior_eod</td>
+<td>2.55%</td>
+<td>At pred: credit% vs prior EOD</td>
+<td>Multi-session premium path into the checkpoint.</td>
+</tr>
+<tr>
+<td>7</td>
+<td>entry__pair_credit_pct_spot</td>
+<td>2.46%</td>
+<td>Entry credit / spot</td>
+<td>Starting cushion of the trade.</td>
+</tr>
+<tr>
+<td>8</td>
+<td>entry__pe_Gamma</td>
+<td>2.26%</td>
+<td>PE gamma at entry</td>
+<td>Entry put convexity.</td>
+</tr>
+<tr>
+<td>9</td>
+<td>pred__d_pair_credit_pct_30m</td>
+<td>2.05%</td>
+<td>At pred: credit% Δ over last 30m</td>
+<td>Recent stress/relief in premium into the decision.</td>
+</tr>
+<tr>
+<td>10</td>
+<td>entry__day_of_week</td>
+<td>1.81%</td>
+<td>Weekday at entry</td>
+<td>Calendar context of the open trade.</td>
+</tr>
+<tr>
+<td>11</td>
+<td>pred__ce_Gamma</td>
+<td>1.76%</td>
+<td>CE gamma at pred</td>
+<td>Live call convexity at the hold check.</td>
+</tr>
+<tr>
+<td>12</td>
+<td>pred__day_of_week</td>
+<td>1.56%</td>
+<td>Weekday at pred (usually same day)</td>
+<td>Same calendar signal at check time.</td>
+</tr>
+<tr>
+<td>13</td>
+<td>pred__abs_delta_sum</td>
+<td>1.49%</td>
+<td>Live `\</td>
+<td>Δ\</td>
+<td>` sum at pred</td>
+<td>Has the pair become more/less ATM since entry?</td>
+</tr>
+<tr>
+<td>14</td>
+<td>pred__pe_Gamma</td>
+<td>1.48%</td>
+<td>PE gamma at pred</td>
+<td>Live put convexity.</td>
+</tr>
+<tr>
+<td>15</td>
+<td>pred__wing_k</td>
+<td>1.41%</td>
+<td>Wing at pred (same as entry wing)</td>
+<td>Structure id in the pred block.</td>
+</tr>
+<tr>
+<td>16</td>
+<td>entry__wing_k</td>
+<td>1.36%</td>
+<td>Wing at entry</td>
+<td>Structure id in the entry block.</td>
+</tr>
+<tr>
+<td>17</td>
+<td>entry__vix_close</td>
+<td>1.30%</td>
+<td>VIX at entry</td>
+<td>Entry vol regime.</td>
+</tr>
+<tr>
+<td>18</td>
+<td>pred__vix_close</td>
+<td>0.96%</td>
+<td>VIX at pred</td>
+<td>Live vol regime at check.</td>
+</tr>
+<tr>
+<td>19</td>
+<td>minutes_entry_to_pred</td>
+<td>0.92%</td>
+<td>Minutes from entry → pred</td>
+<td>How far into the trade this checkpoint is (first check ≈120m).</td>
+</tr>
+<tr>
+<td>20</td>
+<td>entry__minutes_left_session</td>
+<td>0.89%</td>
+<td>Minutes to 15:15 at entry</td>
+<td>How much session was left when opened.</td>
+</tr>
+<tr>
+<td>21</td>
+<td>minutes_entry_to_exit</td>
+<td>0.88%</td>
+<td>Minutes entry → labeled exit horizon</td>
+<td>Horizon length being judged (180/240/… or EOD clip).</td>
+</tr>
+<tr>
+<td>22</td>
+<td>entry__ce_IV</td>
+<td>0.84%</td>
+<td>CE IV at entry</td>
+<td>Entry call IV level.</td>
+</tr>
+<tr>
+<td>23</td>
+<td>entry__ce_Vega</td>
+<td>0.79%</td>
+<td>CE vega at entry</td>
+<td>Entry call vol sensitivity.</td>
+</tr>
+<tr>
+<td>24</td>
+<td>pred__pair_credit_pct_spot</td>
+<td>0.72%</td>
+<td>Live credit/spot at pred</td>
+<td>Current richness of the still-open short.</td>
+</tr>
+<tr>
+<td>25</td>
+<td>pred__d_pair_credit_pct_15m</td>
+<td>0.72%</td>
+<td>Credit% Δ over 15m at pred</td>
+<td>Very short-horizon premium impulse at check.</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Path clusters</b></p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Cluster</th>
+<th>Top features</th>
+<th>Role for hold/exit</th>
+</tr>
+<tr>
+<td>Path PnL state</td>
+<td>return_to_pred_pct, y_pos_to_pred, timing mins</td>
+<td>“Am I ahead, and how far along?”</td>
+</tr>
+<tr>
+<td>Live premium path</td>
+<td>pred__d_pair_credit_pct_*, pred__pair_credit_pct_spot</td>
+<td>Is the short still collecting or under stress?</td>
+</tr>
+<tr>
+<td>Entry structure</td>
+<td>entry__abs_delta_sum, entry__*_Gamma, entry__pair_credit_*, entry__wing_k, entry__vix_close</td>
+<td>What kind of trade was opened?</td>
+</tr>
+<tr>
+<td>Live Greeks / vol</td>
+<td>pred__*_Gamma, pred__abs_delta_sum, pred__vix_close</td>
+<td>Risk now vs at entry</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Path — remaining ~212 features (≈43% gain), brief</b></p>
+<p>&nbsp;</p>
+<p>Because the feature space is ~2× lean cols (<code>entry__</code> + <code>pred__</code>) plus path meta, the tail is long and gain is more dispersed than entry:</p>
+<p>&nbsp;</p>
+<li><b>Other entry__/pred__ lean cols:</b> IV/vega/OI deltas, spot%, path_eff*, VWAP/range/breaks, wing winrates — same families as entry model, split across entry vs pred timestamps; individually smaller than MTM + credit-path heads.</li>
+<li><b>Path meta leftovers:</b> <code>horizon_min</code>, <code>minutes_pred_to_exit</code>, <code>is_eod_horizon</code> — horizon bookkeeping (partly correlated with <code>minutes_entry_to_*</code> already in top 25).</li>
+<li><b>Break / false-break / roll flags at pred or entry:</b> sparse; continuous credit MTM and gamma carry more signal for exit.</li>
+<p>&nbsp;</p>
+<p>In the live BT, path score is only a <b>soft exit</b> (<code>p_path &lt; 0.45</code>); the <b>5m hard SL (−4%)</b> can cut earlier and does not use these features.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<p>*Importance recipe: mean of per-model <code>feature_importance(gain) / sum(gain)</code> over weekly <code>lgbm_binary_pos.pkl</code> folders. Per-week detail: each week’s <code>importance_binary.csv</code> / <code>top20_features.csv</code> / <code>features.csv</code>.*</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>3. Backtest overview</h2>
+<p>&nbsp;</p>
+<p>1. Load pre-scored entries (<code>p120</code>, strikes, wing, trend flags) and path steps (<code>p_path</code>, MTM).</p>
+<p>2. Apply <b>leak-safe week60 entry thr</b> (see §5.1 for how <code>a</code> sets the probability gate):</p>
+<p><code>thr = clip(0.72 + 0.70·(thr_raw_week60 − 0.72), 0.75, 0.90)</code></p>
+<p>Enter only if <code>p120 ≥ thr</code>. (Parquet: <code>thr_week_lb60d_a070_floor075.parquet</code>; raw: <code>thr_raw_week_lb60d.parquet</code>.)</p>
+<p>3. Filter: wings <b>{1,2,3,4}</b> only, <code>sr_mins_15 ≤ 5</code> (see §3.1), block session / roll15 breakouts.</p>
+<p>4. Walk clocks chronologically; prefer lower wing at the same timestamp; take up to <b>2</b> entries/day with <b>15m</b> cooldown after exit.</p>
+<p>5. For each trade: walk path packs; exit on path thr <b>or</b> earlier on <b>5m hard SL (−4.0% capital return)</b> (via <code>mtm_5m_cache_3model.pkl</code> when available). Returns already include <b>0.5%/0.5% slippage</b> (see §3.2).</p>
+<p>6. Report ALL / TUNE / UNSEEN (holdout months).</p>
+<p>&nbsp;</p>
+<p>Capital / ppt convention: lot <b>65</b>, capital base <b>₹225,000</b>.</p>
+<p><code>ppt = |sum_ret| / 100 × capital / (lot × n_trades)</code>.</p>
+<p>&nbsp;</p>
+<h3>3.1 <code>sr_mins_15</code> formula (entry filter)</h3>
+<p>&nbsp;</p>
+<p>Built from <b>1-minute Nifty spot</b> (session from <b>09:15</b>). At each minute <code>t</code>:</p>
+<p>&nbsp;</p>
+<p>1. <b>Session resist / support</b> (prior bars only):</p>
+<p><code>resist_t = max(High from 09:15 … t−1)</code></p>
+<p><code>support_t = min(Low from 09:15 … t−1)</code></p>
+<p>2. <b>Break flags at <code>t</code>:</b></p>
+<p><code>broke_hi_t = 1</code> if <code>Close_t &gt; resist_t</code> else <code>0</code></p>
+<p><code>broke_lo_t = 1</code> if <code>Close_t &lt; support_t</code> else <code>0</code></p>
+<p>3. <b>15m break counts</b> (window <code>(t−15, t]</code> — same rule as combine):</p>
+<p><code>mins_above_resist_15(t) = Σ broke_hi</code> over bars with <code>t−15 &lt; minute ≤ t</code></p>
+<p><code>mins_below_support_15(t) = Σ broke_lo</code> over bars with <code>t−15 &lt; minute ≤ t</code></p>
+<p>4. <b>Filter used in this backtest:</b></p>
+<p><code>sr_mins_15 = mins_below_support_15 + mins_above_resist_15</code></p>
+<p>keep entry only if <code>sr_mins_15 ≤ 5</code>.</p>
+<p>&nbsp;</p>
+<p>Also block if <code>broke_sess_high</code> / <code>broke_sess_low</code> or <code>broke_roll15_*</code> is set at the entry bar.</p>
+<p>&nbsp;</p>
+<p><b>Two windows (do not mix them)</b></p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>concept</th>
+<th>at clock t</th>
+<th>range</th>
+</tr>
+<tr>
+<td>Prior resist / support for a bar’s break flag</td>
+<td>session-to-date</td>
+<td>09:15 … (t−1)</td>
+</tr>
+<tr>
+<td>Which breaks count in sr_mins_15</td>
+<td>last 15m only</td>
+<td>(t−15, t]</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Example at the <b>first</b> bar of the 09:45 <code>sr</code> window: at <b>09:31</b>, prior resist/support = max High / min Low of <b>09:15 … 09:30</b>. Later bars in the window use a <b>growing</b> session channel (still from 09:15, through that bar’s prior minute).</p>
+<p>&nbsp;</p>
+<h4>Worked example — 2023-09-12</h4>
+<p>&nbsp;</p>
+<p><b>At 09:45</b></p>
+<p>&nbsp;</p>
+<li>Prior resist/support for the 09:45 bar: max High / min Low of <b>09:15 … 09:44</b></li>
+<p>→ resist <b>20110.35</b> (High @ 09:15), support <b>20011.50</b> (Low @ 09:41).</p>
+<p>Close 20020.40 → no break on the 09:45 bar itself.</p>
+<li><code>sr</code> window: <b>09:31 … 09:45</b> (15 bars).</li>
+<li>Breaks in window (all <code>broke_lo</code>): 09:35, 09:36, 09:37, 09:39, 09:40, 09:41.</li>
+<li><code>mins_above=0</code>, <code>mins_below=6</code> → <b><code>sr_mins_15 = 6</code></b> (fails <code>≤ 5</code>).</li>
+<p>&nbsp;</p>
+<p><b>At 10:00</b></p>
+<p>&nbsp;</p>
+<li>Prior resist/support for the 10:00 bar: <b>09:15 … 09:59</b></li>
+<p>→ resist <b>20110.35</b> (09:15), support <b>19914.80</b> (Low @ 09:56).</p>
+<p>Close 19963.2 → no break on 10:00 itself.</p>
+<li><code>sr</code> window: <b>09:46 … 10:00</b>.</li>
+<li>Breaks in window (<code>broke_lo</code>): 09:48–09:52, 09:56 (6 bars).</li>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>time</th>
+<th>Close</th>
+<th>resist (prior)</th>
+<th>support (prior)</th>
+<th>broke_hi</th>
+<th>broke_lo</th>
+</tr>
+<tr>
+<td>09:46</td>
+<td>20019</td>
+<td>20110</td>
+<td>20012</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:47</td>
+<td>20016</td>
+<td>20110</td>
+<td>20012</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:48</td>
+<td>20005</td>
+<td>20110</td>
+<td>20009</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>09:49</td>
+<td>19992</td>
+<td>20110</td>
+<td>20005</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>09:50</td>
+<td>19969</td>
+<td>20110</td>
+<td>19992</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>09:51</td>
+<td>19951</td>
+<td>20110</td>
+<td>19969</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>09:52</td>
+<td>19937</td>
+<td>20110</td>
+<td>19937</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>09:53</td>
+<td>19942</td>
+<td>20110</td>
+<td>19937</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:54</td>
+<td>19942</td>
+<td>20110</td>
+<td>19934</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:55</td>
+<td>19935</td>
+<td>20110</td>
+<td>19934</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:56</td>
+<td>19923</td>
+<td>20110</td>
+<td>19933</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>09:57</td>
+<td>19924</td>
+<td>20110</td>
+<td>19915</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:58</td>
+<td>19952</td>
+<td>20110</td>
+<td>19915</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>09:59</td>
+<td>19971</td>
+<td>20110</td>
+<td>19915</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>10:00</td>
+<td>19963</td>
+<td>20110</td>
+<td>19915</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>→ <b><code>sr_mins_15 = 6</code></b> (fails <code>≤ 5</code>).</p>
+<p>&nbsp;</p>
+<p><b>At 10:15</b></p>
+<p>&nbsp;</p>
+<li>Prior resist/support for the 10:15 bar: <b>09:15 … 10:14</b></li>
+<p>→ resist <b>20110.35</b>, support <b>19914.80</b>.</p>
+<li><code>sr</code> window: <b>10:01 … 10:15</b>.</li>
+<li>No breaks in that window → <b><code>sr_mins_15 = 0</code></b> (passes).</li>
+<p>&nbsp;</p>
+<p>Note: the 09:48–09:56 breakdown that drove <code>sr=6</code> at 10:00 is <b>outside</b> the 10:15 window, so it no longer counts.</p>
+<p>&nbsp;</p>
+<h3>3.2 Return % and 0.5% slippage (“leakage”)</h3>
+<p>&nbsp;</p>
+<p>All labelled / path / 5m-SL returns are <b>short-strangle capital returns</b> with <b>0.5% slippage on each leg at entry and at exit</b> (target + path MTM stack).</p>
+<p>&nbsp;</p>
+<p><b>Prices after slippage</b></p>
+<p>&nbsp;</p>
+<pre># short entry: sell worse (lower credit)
+pe_entry = Option_Close_PE_raw × (1 − 0.5/100)
+ce_entry = Option_Close_CE_raw × (1 − 0.5/100)
+entry_credit = pe_entry + ce_entry
+
+# buyback exit / MTM mark: buy worse (higher debit)
+pe_exit = Option_Close_PE_raw × (1 + 0.5/100)
+ce_exit = Option_Close_CE_raw × (1 + 0.5/100)</pre>
+<p>&nbsp;</p>
+<p><b>Premium points (short PnL in option points)</b></p>
+<p>&nbsp;</p>
+<pre>points = (pe_entry − pe_exit) + (ce_entry − ce_exit)</pre>
+<p>&nbsp;</p>
+<p><b>Capital return %</b> (what <code>return_pct</code>, <code>return_to_exit_pct</code>, <code>return_120m_pct</code>, 5m MTM use)</p>
+<p>&nbsp;</p>
+<pre>return_pct = points × LOT / CAPITAL × 100
+           = points × 65 / 225_000 × 100</pre>
+<p>&nbsp;</p>
+<p>So each side pays <b>0.5% of premium</b> as leakage/slip; round-trip is <b>0.5% entry + 0.5% exit</b> on PE and on CE (four 0.5% adjustments total). Constants: <code>SLIPPAGE_ENTRY_PCT = 0.5</code>, <code>SLIPPAGE_EXIT_PCT = 0.5</code> in <code>strangle_pnl_60_90_120m_0930_1430_lib.py</code> (and matching path/hourly MTM helpers).</p>
+<p>&nbsp;</p>
+<p><b>Example:</b> if raw PE=100, CE=100 at entry and exit (flat tape), slipped credit = 99.5+99.5, slipped buyback = 100.5+100.5 → <code>points = −2</code>, <code>return_pct ≈ −2 × 65 / 225000 × 100 ≈ −0.058%</code> (pure slippage cost with no move).</p>
+<p>&nbsp;</p>
+<h3>3.3 +1m fill lag (entry + path only)</h3>
+<p>&nbsp;</p>
+<p>The notebook reports <b>both</b> no-lag and +1m-lag capital returns on the <b>same</b> locked trade list (same entries, same path/SL exit decisions, same 6 SL exits).</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Event</th>
+<th>Decision clock</th>
+<th>Fill / return priced at</th>
+</tr>
+<tr>
+<td>Entry (entry model)</td>
+<td>T (e.g. 09:45)</td>
+<td>T+1m (09:46)</td>
+</tr>
+<tr>
+<td>Path / hold exit (path model)</td>
+<td>T (e.g. 11:45)</td>
+<td>T+1m (11:46)</td>
+</tr>
+<tr>
+<td>SL exit (5m hard stop)</td>
+<td>T (e.g. 11:15)</td>
+<td>T (11:15) — no lag</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<li>Fill timestamps are clipped to session EOD <b>15:15</b>.</li>
+<li>Slippage remains <b>0.5% / 0.5%</b> on entry sell and exit buyback.</li>
+<li>Helper: <code>backtest/_run_month_adaptive_1m_fill_lag.py</code></li>
+<p>Outputs: <code>…/fill_lag_1m/trades_*_fill_lag_1m.csv</code>, <code>compare_nolag_vs_fill_lag_1m.csv</code>, <code>best_params_fill_lag_1m.json</code></p>
+<p>Also merged into <code>best_params.json</code> as <code>returns_nolag</code> / <code>returns_fill_lag_1m</code>.</p>
+<p>&nbsp;</p>
+<p><b>Why SL count stays 6:</b> decisions are frozen from the no-lag simulate; lag only <b>reprices</b> fills. Re-deriving SL with a lagged entry credit would change hit times/count and is <b>not</b> used.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>4. Flowchart — entry, exit, re-entry</h2>
+<p>&nbsp;</p>
+<p>Horizontal left→right stages: <b>filters → enter → hold/exit → re-entry</b>.</p>
+<p>&nbsp;</p>
+<pre>flowchart LR
+  %% Force stage order: 1 leftmost → 4 rightmost
+  S1 ==&gt; S2 ==&gt; S3 ==&gt; S4
+
+  subgraph S1[&quot;1. Entry filters&quot;]
+    direction TB
+    A[Candidate clock&lt;br/&gt;09:45–13:15 / 15m] --&gt; B{wing_k in 1..4?}
+    B --&gt;|no| Skip1[Skip]
+    B --&gt;|yes| C{p120 ≥ week60 thr?}
+    C --&gt;|no| Skip1
+    C --&gt;|yes| D{Sess/roll15 break&lt;br/&gt;or sr_mins &gt; 5?}
+    D --&gt;|yes| Skip1
+    D --&gt;|no| E{time ≥ next_ok&lt;br/&gt;and n_today &lt; 2?}
+    E --&gt;|no| Skip1
+  end
+
+  subgraph S2[&quot;2. Enter&quot;]
+    direction TB
+    F[ENTER short strangle&lt;br/&gt;prefer lower wing]
+  end
+
+  subgraph S3[&quot;3. Hold / exit&quot;]
+    direction TB
+    G[Path checkpoints hourly] --&gt; H{5m ret &lt; −4.0%?}
+    H --&gt;|yes| X1[EXIT stop_loss_5m]
+    H --&gt;|no| I{p_path &lt; 0.45?}
+    I --&gt;|yes| X2[EXIT path_exit]
+    I --&gt;|no| J{More path steps?}
+    J --&gt;|yes| G
+    J --&gt;|no| X3[EXIT hold_to_last]
+  end
+
+  subgraph S4[&quot;4. Re-entry&quot;]
+    direction TB
+    R[next_ok = exit + 15m] --&gt; K{n_today &lt; 2&lt;br/&gt;and later clock?}
+    K --&gt;|yes| A2[Next candidate same day]
+    K --&gt;|no| Z[Done for day]
+  end
+
+  E --&gt;|yes| F
+  F --&gt; G
+  X1 --&gt; R
+  X2 --&gt; R
+  X3 --&gt; R
+  A2 -.-&gt;|loop| A</pre>
+<p>&nbsp;</p>
+<p><b>Re-entry detail:</b> after any exit, the next eligible clock must be ≥ <code>exit_datetime + 15 minutes</code>. At most one re-entry (2nd trade) per day.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>5. Full parameter list (locked)</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Parameter</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+<tr>
+<td>TRAIN_MONTHS</td>
+<td>6</td>
+<td>Rolling train window for week models</td>
+</tr>
+<tr>
+<td>Entry score</td>
+<td>p120</td>
+<td>Probability from 120m entry model</td>
+</tr>
+<tr>
+<td>THR_MODE</td>
+<td>week_lb60d_shrink_floor</td>
+<td>Leak-safe walk-forward thr</td>
+</tr>
+<tr>
+<td>THR_LOOKBACK_DAYS</td>
+<td>60</td>
+<td>Fit raw thr on prior 60 calendar days only</td>
+</tr>
+<tr>
+<td>THR_BASE</td>
+<td>0.72</td>
+<td>Shrink anchor (base)</td>
+</tr>
+<tr>
+<td>THR_SHRINK_A</td>
+<td>0.70</td>
+<td>Shrink weight a (see §5.1)</td>
+</tr>
+<tr>
+<td>THR_FLOOR / THR_HI</td>
+<td>0.75 / 0.90</td>
+<td>Clip on applied thr</td>
+</tr>
+<tr>
+<td>WINGS_ALLOW</td>
+<td>{1,2,3,4}</td>
+<td>Skip wing 0 and deep OTM 5+</td>
+</tr>
+<tr>
+<td>MAX_SR_MINS_15</td>
+<td>5.0</td>
+<td>Cap sr_mins_15 (see §3.1)</td>
+</tr>
+<tr>
+<td>PREFER_LOWER_WING</td>
+<td>True</td>
+<td>At same timestamp prefer lower wing_k (then higher p120)</td>
+</tr>
+<tr>
+<td>THR_PATH</td>
+<td>0.45</td>
+<td>Exit when p_path &lt; 0.45</td>
+</tr>
+<tr>
+<td>SL_5M</td>
+<td>−4.0</td>
+<td>Hard stop on 5m option-close capital return %</td>
+</tr>
+<tr>
+<td>Path MTM stop</td>
+<td>off</td>
+<td>No return_to_pred pack SL</td>
+</tr>
+<tr>
+<td>MAX_N</td>
+<td>2</td>
+<td>Max entries per day</td>
+</tr>
+<tr>
+<td>CD_MIN</td>
+<td>15</td>
+<td>Cooldown minutes after exit</td>
+</tr>
+<tr>
+<td>BLOCK_SESS_BREAK</td>
+<td>True</td>
+<td>Block if broke session high/low</td>
+</tr>
+<tr>
+<td>BLOCK_ROLL15_BREAK</td>
+<td>True</td>
+<td>Block if broke 15m roll high/low</td>
+</tr>
+<tr>
+<td>Entry clocks</td>
+<td>15m grid 09:45–13:15</td>
+<td>From scored book</td>
+</tr>
+<tr>
+<td>SLIPPAGE_ENTRY_PCT / EXIT</td>
+<td>0.5 / 0.5</td>
+<td>Premium leakage on sell / buyback (see §3.2)</td>
+</tr>
+<tr>
+<td>LOT / CAP</td>
+<td>65 / 225000</td>
+<td>return_pct = points × lot / cap × 100</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h3>5.1 How <code>a</code> sets the entry probability threshold</h3>
+<p>&nbsp;</p>
+<p>Each OOT week gets one <b>raw</b> thr from a leak-safe fit on the prior <b>60 calendar days</b> only (<code>thr_raw</code> / <code>thr_raw_week60</code>). That raw value is then <b>shrunk toward a fixed base</b> and clipped:</p>
+<p>&nbsp;</p>
+<pre>thr_applied = clip( base + a · (thr_raw − base) , floor , hi )
+
+base  = 0.72
+a     = 0.70     ← THR_SHRINK_A
+floor = 0.75
+hi    = 0.90</pre>
+<p>&nbsp;</p>
+<p><b>Entry rule:</b> take the candidate only if <code>p120 ≥ thr_applied</code> (same thr for all wings).</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>a</th>
+<th>meaning</th>
+</tr>
+<tr>
+<td>0</td>
+<td>ignore raw → thr stays at base (then floored to 0.75)</td>
+</tr>
+<tr>
+<td>1</td>
+<td>fully trust week lookback raw thr</td>
+</tr>
+<tr>
+<td>0.70 (lock)</td>
+<td>move 70% of the way from 0.72 toward raw</td>
+</tr>
+<tr>
+<td>0.55 (prior 81.8)</td>
+<td>same idea, but weaker pull toward raw</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Examples</b> (<code>base=0.72</code>, <code>a=0.70</code>, floor <code>0.75</code>):</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>thr_raw</th>
+<th>before clip</th>
+<th>thr_applied</th>
+<th>note</th>
+</tr>
+<tr>
+<td>0.72</td>
+<td>0.720</td>
+<td>0.75</td>
+<td>floored</td>
+</tr>
+<tr>
+<td>0.80</td>
+<td>0.72 + 0.70×0.08 = 0.776</td>
+<td>0.776</td>
+<td></td>
+</tr>
+<tr>
+<td>0.90</td>
+<td>0.72 + 0.70×0.18 = 0.846</td>
+<td>0.846</td>
+<td></td>
+</tr>
+<tr>
+<td>0.60</td>
+<td>0.72 + 0.70×(−0.12) = 0.636</td>
+<td>0.75</td>
+<td>floored</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>On locked trades, applied thr is mostly at the floor: mean ≈ <b>0.754</b>, median <b>0.75</b>, max ≈ <b>0.811</b> (8 distinct values).</p>
+<p>&nbsp;</p>
+<h3>Diff vs prior 81.8 lock</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th></th>
+<th>week45 / 81.8</th>
+<th>week60 / 82.34 (current)</th>
+</tr>
+<tr>
+<td>Lookback</td>
+<td>45d</td>
+<td>60d</td>
+</tr>
+<tr>
+<td>Shrink a</td>
+<td>0.55</td>
+<td>0.70</td>
+</tr>
+<tr>
+<td>Path / SL / SR / wings / sess+roll15 / max2+cd15</td>
+<td>same</td>
+<td>same</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Why not month map?</b></p>
+<p>Month-adaptive thr fit on all TUNE occurrences of calendar month *m* can use <b>future</b> years of month *m* when scoring an earlier year → leakage. Week60 thr uses only prior days’ fit (no same-week peek).</p>
+<p>&nbsp;</p>
+<p><b>Wing-thr / sr30 note:</b> Per-wing thr schedules and <code>sr_mins_30</code> explores did <b>not</b> produce a clean beat past ~82.3 with solid UNSEEN. An ad-hoc wing-2-only −0.014 can print ~89 but is treated as overfit — <b>not</b> in the lock.</p>
+<p>&nbsp;</p>
+<p><b>Prefer lower wing vs max <code>p120</code>:</b> under this flat thr + filters, eligible clocks almost never have 2+ wings at once, so both rules pick the same trades.</p>
+<p>&nbsp;</p>
+<p><b>UNSEEN holdout months:</b></p>
+<p>2022: Feb, Aug · 2023: Mar, Sep · 2024: Apr, Oct · 2025: May, Nov · 2026: Sep, Oct, Nov</p>
+<p>Everything else is <b>TUNE (seen)</b>.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>6. Results — ALL / TUNE / UNSEEN</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Split</th>
+<th>n</th>
+<th>sum_ret</th>
+<th>ppt</th>
+<th>winrate</th>
+<th>MDD</th>
+<th>trade_rate</th>
+<th>n SL_5m</th>
+</tr>
+<tr>
+<td>ALL</td>
+<td>324</td>
+<td>82.34</td>
+<td>8.80</td>
+<td>0.707</td>
+<td>−6.30%</td>
+<td>0.29/day</td>
+<td>6</td>
+</tr>
+<tr>
+<td>TUNE</td>
+<td>261</td>
+<td>60.37</td>
+<td>8.01</td>
+<td>0.709</td>
+<td>−6.74%</td>
+<td>~0.29/day</td>
+<td>6</td>
+</tr>
+<tr>
+<td>UNSEEN</td>
+<td>63</td>
+<td>21.97</td>
+<td>12.07</td>
+<td>0.698</td>
+<td>−3.23%</td>
+<td>0.32/day</td>
+<td>0</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h3>Trade mix — wings (ALL, n=324)</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>wing_k</th>
+<th>n</th>
+<th>share</th>
+</tr>
+<tr>
+<td>1</td>
+<td>216</td>
+<td>66.7%</td>
+</tr>
+<tr>
+<td>2</td>
+<td>66</td>
+<td>20.4%</td>
+</tr>
+<tr>
+<td>3</td>
+<td>28</td>
+<td>8.6%</td>
+</tr>
+<tr>
+<td>4</td>
+<td>14</td>
+<td>4.3%</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Most fills are nearer-ATM (<b>wing 1</b>). Deepest allowed wing (4) is rare.</p>
+<p>&nbsp;</p>
+<h3>Trade mix — entry timestamps (ALL, 15m clocks 09:45–13:15)</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>entry HH:MM</th>
+<th>n</th>
+<th>share</th>
+</tr>
+<tr>
+<td>09:45</td>
+<td>90</td>
+<td>27.8%</td>
+</tr>
+<tr>
+<td>10:00</td>
+<td>40</td>
+<td>12.3%</td>
+</tr>
+<tr>
+<td>10:15</td>
+<td>27</td>
+<td>8.3%</td>
+</tr>
+<tr>
+<td>10:30</td>
+<td>30</td>
+<td>9.3%</td>
+</tr>
+<tr>
+<td>10:45</td>
+<td>18</td>
+<td>5.6%</td>
+</tr>
+<tr>
+<td>11:00</td>
+<td>13</td>
+<td>4.0%</td>
+</tr>
+<tr>
+<td>11:15</td>
+<td>8</td>
+<td>2.5%</td>
+</tr>
+<tr>
+<td>11:30</td>
+<td>7</td>
+<td>2.2%</td>
+</tr>
+<tr>
+<td>11:45</td>
+<td>17</td>
+<td>5.2%</td>
+</tr>
+<tr>
+<td>12:00</td>
+<td>15</td>
+<td>4.6%</td>
+</tr>
+<tr>
+<td>12:15</td>
+<td>10</td>
+<td>3.1%</td>
+</tr>
+<tr>
+<td>12:30</td>
+<td>9</td>
+<td>2.8%</td>
+</tr>
+<tr>
+<td>12:45</td>
+<td>9</td>
+<td>2.8%</td>
+</tr>
+<tr>
+<td>13:00</td>
+<td>17</td>
+<td>5.2%</td>
+</tr>
+<tr>
+<td>13:15</td>
+<td>14</td>
+<td>4.3%</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Entries cluster in the <b>morning</b> (09:45 alone ≈ 28%; 09:45–10:30 ≈ 58%). Afternoon clocks are thinner.</p>
+<p>&nbsp;</p>
+<h3>Yearly — ALL</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>year</th>
+<th>n</th>
+<th>trade_rate</th>
+<th>winrate</th>
+<th>sum_ret</th>
+<th>ppt</th>
+<th>mdd_%</th>
+<th>unseen months</th>
+</tr>
+<tr>
+<td>2022</td>
+<td>79</td>
+<td>0.33</td>
+<td>0.70</td>
+<td>20.61</td>
+<td>9.03</td>
+<td>−4.71</td>
+<td>02,08</td>
+</tr>
+<tr>
+<td>2023</td>
+<td>79</td>
+<td>0.35</td>
+<td>0.70</td>
+<td>12.83</td>
+<td>5.62</td>
+<td>−4.61</td>
+<td>03,09</td>
+</tr>
+<tr>
+<td>2024</td>
+<td>89</td>
+<td>0.39</td>
+<td>0.73</td>
+<td>22.21</td>
+<td>8.64</td>
+<td>−8.26</td>
+<td>04,10</td>
+</tr>
+<tr>
+<td>2025</td>
+<td>40</td>
+<td>0.17</td>
+<td>0.73</td>
+<td>15.62</td>
+<td>13.52</td>
+<td>−3.30</td>
+<td>05,11</td>
+</tr>
+<tr>
+<td>2026</td>
+<td>37</td>
+<td>0.23</td>
+<td>0.68</td>
+<td>11.07</td>
+<td>10.35</td>
+<td>−5.16</td>
+<td>09,10,11</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h3>Yearly — UNSEEN only</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>year</th>
+<th>n</th>
+<th>sum_ret</th>
+</tr>
+<tr>
+<td>2022</td>
+<td>—</td>
+<td>6.36</td>
+</tr>
+<tr>
+<td>2023</td>
+<td>—</td>
+<td>2.91</td>
+</tr>
+<tr>
+<td>2024</td>
+<td>—</td>
+<td>5.54</td>
+</tr>
+<tr>
+<td>2025</td>
+<td>—</td>
+<td>0.85</td>
+</tr>
+<tr>
+<td>2026</td>
+<td>—</td>
+<td>6.31</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Full yearly detail: <code>yearly_all.csv</code> / <code>yearly_unseen.csv</code>.</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<h2>7. Artifacts &amp; notebooks</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Artifact</th>
+<th>Path</th>
+</tr>
+<tr>
+<td>Backtest notebook</td>
+<td>backtest/backtest_strangle_month_adaptive_5m_sl.ipynb</td>
+</tr>
+<tr>
+<td>This doc</td>
+<td>backtest/docs/backtest_strangle_month_adaptive_5m_sl.md</td>
+</tr>
+<tr>
+<td>Helpers</td>
+<td>backtest/backtest_strangle_fwd_path_lib.py</td>
+</tr>
+<tr>
+<td>Lock runner</td>
+<td>backtest/_run_nb_week60_8234.py</td>
+</tr>
+<tr>
+<td>Train lib</td>
+<td>training/train_strangle_new_strategy_lib.py (cfg_entry_120m, cfg_path_hold)</td>
+</tr>
+<tr>
+<td>FWD combine</td>
+<td>feature/combine_features_strangle_fwd_0945_1315_lean_5m.ipynb</td>
+</tr>
+<tr>
+<td>Path combine</td>
+<td>hourly lean path notebook / combine_lean_path_hourly_0945_1400_5m_lib.py</td>
+</tr>
+<tr>
+<td>best_params.json / trades CSVs</td>
+<td>data/backtests/v1/nifty/strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl/</td>
+</tr>
+<tr>
+<td>+1m fill-lag helper</td>
+<td>backtest/_run_month_adaptive_1m_fill_lag.py</td>
+</tr>
+<tr>
+<td>+1m fill-lag outputs</td>
+<td>…/fill_lag_1m/ (trades_*_fill_lag_1m.csv, compare_nolag_vs_fill_lag_1m.csv)</td>
+</tr>
+<tr>
+<td>Detailed trade sheet</td>
+<td>…/trade_sheet_all.csv, trade_sheet_unseen.csv, trade_sheet_tune.csv, trade_sheet.xlsx</td>
+</tr>
+<tr>
+<td>Trade-sheet builder</td>
+<td>backtest/_save_trade_sheet.py</td>
+</tr>
+<tr>
+<td>Locked thr parquet</td>
+<td>…/thr_week_lb60d_a070_floor075.parquet</td>
+</tr>
+<tr>
+<td>Raw week60 thr</td>
+<td>…/thr_raw_week_lb60d.parquet</td>
+</tr>
+<tr>
+<td>Prior 81.8 params</td>
+<td>…/best_params_week45_818.json</td>
+</tr>
+<tr>
+<td>5m MTM cache</td>
+<td>…/mtm_5m_cache_3model.pkl</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>Trade sheet columns (summary):</b> trade id, TUNE/UNSEEN split, entry/exit timestamps &amp; clocks, hold minutes, exit reason / SL flag, wing &amp; strikes &amp; expiry, <code>p120</code> vs <code>thr_entry</code>, <code>return_pct</code> / premium points / ₹ PnL, S/R (<code>sr_mins_15</code>, sess/roll15 breaks), path_eff features, and locked strategy parameters (lookback, <code>a</code>, path thr, SL, max2/cd15, 0.5% slippage).</p>
+<p>&nbsp;</p>
+<p>---</p>
+<p>&nbsp;</p>
+<p>*Locked leak-safe week60 a=0.70: no-lag ALL ≈ 82.34 (unseen ≈ 21.97); +1m fill lag ALL ≈ 88.80 (unseen ≈ 21.98); both n=324 / SL=6.*</p>
+</body></html>
