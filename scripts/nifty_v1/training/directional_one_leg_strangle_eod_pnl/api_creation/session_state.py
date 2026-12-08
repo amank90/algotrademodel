@@ -103,14 +103,18 @@ class SessionState:
         If preserve_entries=True and same trade_date, keep n_entries_today / free_at / open_trade.
         """
         same_day = self.trade_date == trade_date
+        # Spot/VIX level priors may carry across same-day re-prepare; per-wing
+        # maps must NOT — stale wing_winrate/prior_eod_wing from another
+        # trade_date changes andgate ranking (parity pollution).
         keep_prior = {
             "prior_eod_spot": self.prior_eod_spot,
             "prior_eod_vix": self.prior_eod_vix,
             "prior_day_range": self.prior_day_range,
             "r5_norm": self.r5_norm,
-            "prior_eod_wing": dict(self.prior_eod_wing),
-            "wing_winrate": dict(self.wing_winrate),
         }
+        if same_day:
+            keep_prior["prior_eod_wing"] = dict(self.prior_eod_wing)
+            keep_prior["wing_winrate"] = dict(self.wing_winrate)
         keep_entries = None
         if preserve_entries and same_day:
             keep_entries = {
@@ -462,10 +466,25 @@ class SessionState:
             hist = self.wing_hist.setdefault(key, [])
             if hist and hist[-1].ts == ts:
                 hist[-1] = snap
-            else:
+            elif not hist or hist[-1].ts < ts:
                 hist.append(snap)
-                if len(hist) > 120:
-                    self.wing_hist[key] = hist[-120:]
+            else:
+                # Backfill older minutes (e.g. morning lookback after feed bars exist)
+                replaced = False
+                for i, old in enumerate(hist):
+                    if old.ts == ts:
+                        hist[i] = snap
+                        replaced = True
+                        break
+                    if old.ts > ts:
+                        hist.insert(i, snap)
+                        replaced = True
+                        break
+                if not replaced:
+                    hist.append(snap)
+            # Keep full cash session (09:15→15:30 ≈ 376m) so d_*_0916 survives midday.
+            if len(hist) > 400:
+                self.wing_hist[key] = hist[-400:]
 
     def latest_spot(self) -> float:
         return float(self.spot_bars[-1].close) if self.spot_bars else float("nan")

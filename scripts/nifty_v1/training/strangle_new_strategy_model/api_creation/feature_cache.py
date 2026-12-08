@@ -6,12 +6,23 @@ from typing import Any
 
 import pandas as pd
 
-from config import SCORED_BOOK_DIR
+from config import COMBINE_ENTRY_DIR, SCORED_BOOK_DIR  # noqa: F401 — COMBINE used below
 
 _ENTRIES: pd.DataFrame | None = None
 _PATH_STEPS: pd.DataFrame | None = None
 # trade_date -> list of path step dicts warmed at /session/prepare
 _DAY_PATH: dict[str, list[dict[str, Any]]] = {}
+# quarter key -> combine frame (PROCESSED-derived entry features)
+_COMBINE: dict[str, pd.DataFrame] = {}
+
+_TREND_FILTER_COLS = (
+    "broke_sess_high",
+    "broke_sess_low",
+    "broke_roll15_high",
+    "broke_roll15_low",
+    "mins_below_support_15",
+    "mins_above_resist_15",
+)
 
 
 def _entries_path() -> Path:
@@ -174,21 +185,93 @@ def candidates_at(
     return out
 
 
+def _combine_quarter_key(ts: pd.Timestamp) -> str:
+    ts = pd.Timestamp(ts)
+    q = (int(ts.month) - 1) // 3 + 1
+    return f"{int(ts.year)}_Q{q}"
+
+
+def combine_entry_path(ts: pd.Timestamp) -> Path:
+    key = _combine_quarter_key(ts)
+    return (
+        Path(COMBINE_ENTRY_DIR)
+        / f"NIFTY_COMBINED_STRANGLE_FWD_0945_1315_{key}_5m.parquet"
+    )
+
+
+def load_combine_quarter(ts: pd.Timestamp, *, force: bool = False) -> pd.DataFrame:
+    """Load PROCESSED-derived combine features for the quarter containing ts."""
+    key = _combine_quarter_key(ts)
+    if key in _COMBINE and not force:
+        return _COMBINE[key]
+    fp = combine_entry_path(ts)
+    if not fp.is_file():
+        raise FileNotFoundError(f"combine entry features missing: {fp}")
+    df = pd.read_parquet(fp)
+    df["Datetime"] = pd.to_datetime(df["Datetime"])
+    if "ExpiryDate" in df.columns:
+        df["ExpiryDate"] = pd.to_datetime(df["ExpiryDate"])
+    _COMBINE[key] = df
+    return df
+
+
+def combine_feature_row(
+    ts: pd.Timestamp,
+    *,
+    wing_k: int,
+    pe_strike: float | None = None,
+    ce_strike: float | None = None,
+) -> dict[str, Any] | None:
+    """
+    One wing's entry feature row from combine (built from NIFTY_OPTION_PROCESSED_*).
+    Match wing_k (+ optional strikes). Does **not** include p120 — call predict_entry.
+    """
+    ts = pd.Timestamp(ts).floor("min")
+    try:
+        df = load_combine_quarter(ts)
+    except FileNotFoundError:
+        return None
+    sub = df.loc[(df["Datetime"] == ts) & (df["wing_k"].astype(int) == int(wing_k))]
+    if sub.empty:
+        sub = df.loc[
+            (df["Datetime"] == ts.floor("5min"))
+            & (df["wing_k"].astype(int) == int(wing_k))
+        ]
+    if sub.empty:
+        return None
+    if pe_strike is not None and ce_strike is not None and len(sub) > 1:
+        hit = sub.loc[
+            (sub["pe_strike"].astype(float) == float(pe_strike))
+            & (sub["ce_strike"].astype(float) == float(ce_strike))
+        ]
+        if not hit.empty:
+            sub = hit
+    r = sub.iloc[0]
+    out = {k: r[k] for k in r.index}
+    out["wing_k"] = int(r["wing_k"])
+    out.pop("p120", None)  # never trust a stale score col if present
+    return out
+
+
 def status() -> dict[str, Any]:
     fp = _entries_path()
     pp = _path_steps_path()
     return {
         "scored_book_dir": str(SCORED_BOOK_DIR),
+        "combine_entry_dir": str(COMBINE_ENTRY_DIR),
         "entries_file": str(fp),
         "path_steps_file": str(pp),
         "exists": fp.is_file(),
         "path_steps_exists": pp.is_file(),
+        "combine_exists": Path(COMBINE_ENTRY_DIR).is_dir(),
         "loaded_rows": int(len(_ENTRIES)) if _ENTRIES is not None else None,
         "loaded_path_rows": int(len(_PATH_STEPS)) if _PATH_STEPS is not None else None,
+        "loaded_combine_quarters": list(_COMBINE.keys()),
         "warmed_path_days": {k: len(v) for k, v in _DAY_PATH.items()},
         "note": (
-            "Scored book supplies p120 (+ filters) and historical p_path at path checkpoints. "
-            "pe_close/ce_close still come from /decide body. "
-            "/session/prepare warms that day's path scores so exit decide can omit p_path."
+            "Entry features come from combine_data_strangle_fwd_* (PROCESSED-derived); "
+            "API runs predict_entry for p120. Scored book is only for historical path "
+            "p_path warm at prepare / optional use_scored_book. "
+            "pe_close/ce_close still come from /decide body."
         ),
     }

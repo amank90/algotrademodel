@@ -21,6 +21,11 @@ import pandas as pd
 from flask import Flask, jsonify, request
 
 from config import (
+    EOD_DATA_DAY_OF_WEEK,
+    EOD_DATA_HOUR,
+    EOD_DATA_MINUTE,
+    EOD_PROCESSED_ENABLED,
+    EOD_TARGET_ENABLED,
     MODEL_DIR,
     ON_THE_FLY_FEATURE_KEYS,
     PRECOMPUTED_FEATURE_KEYS,
@@ -31,7 +36,7 @@ from config import (
     WEEKLY_TRAIN_MINUTE,
 )
 from day_cache import CACHE
-from feature_builder import build_candidate_features
+from feature_builder import align_onthefly_to_joined, build_candidate_features
 from feature_cache import load_joined_feature_rows
 from minute_store import MINUTE_STORE
 from model_store import STORE
@@ -91,9 +96,13 @@ def _require_expiry_and_time(body: dict[str, Any]) -> pd.Timestamp:
     return ts
 
 
-REQUIRED_WING_FIELDS = ("side", "wing_k", "strike", "option_close", "iv", "vega", "gamma")
-# abs_delta OR delta; oi OR OpenInterest/OI; volume OR Volume
+# Raw-style wing wire format (same spirit as NIFTY_OPTION_* tape).
+# IV / delta / gamma / vega are NEVER required from the client — API fills them
+# from NIFTY_OPTION_PROCESSED_* (historical) or Black–Scholes compute (live).
+REQUIRED_WING_FIELDS = ("side", "wing_k", "strike", "option_close")
+# oi OR OpenInterest/OI; volume OR Volume
 WING_K_RANGE = range(0, 11)  # 0..10 inclusive
+_CLIENT_GREEK_KEYS = ("iv", "delta", "abs_delta", "vega", "gamma", "theta")
 
 
 def _wing_oi(w: dict[str, Any]) -> Any:
@@ -112,6 +121,57 @@ def _wing_volume(w: dict[str, Any]) -> Any:
     if w.get("Volume") is not None:
         return w["Volume"]
     return None
+
+
+def _wing_option_close(w: dict[str, Any]) -> Any:
+    if w.get("option_close") is not None:
+        return w["option_close"]
+    if w.get("Close") is not None:
+        return w["Close"]
+    if w.get("Option_Close") is not None:
+        return w["Option_Close"]
+    return None
+
+
+def _wing_strike(w: dict[str, Any]) -> Any:
+    if w.get("strike") is not None:
+        return w["strike"]
+    if w.get("StrikePrice") is not None:
+        return w["StrikePrice"]
+    return None
+
+
+def _prefer_processed_greeks() -> bool:
+    """Historical replay → PROCESSED tape; live_hybrid → compute on the fly."""
+    return not is_live_hybrid()
+
+
+def _enrich_wings_greeks(
+    wings: list[dict[str, Any]],
+    body: dict[str, Any],
+    *,
+    datetime: Any | None = None,
+) -> list[dict[str, Any]]:
+    from option_greeks import enrich_wings_with_greeks
+
+    ts = datetime or body.get("datetime") or body.get("timestamp") or body.get("time")
+    if ts is None:
+        raise KeyError("datetime required to enrich option greeks")
+    expiry = body.get("expiry")
+    if not expiry:
+        raise KeyError("expiry required to enrich option greeks")
+    spot = body.get("spot_close")
+    if spot is None:
+        spot = STATE.latest_spot() if STATE.spot_bars else float("nan")
+    if spot is None or not np.isfinite(float(spot)):
+        raise KeyError("spot_close required to enrich option greeks")
+    return enrich_wings_with_greeks(
+        wings,
+        datetime=ts,
+        expiry=expiry,
+        spot_close=float(spot),
+        prefer_processed=_prefer_processed_greeks(),
+    )
 
 
 def _require_models_loaded() -> None:
@@ -139,6 +199,7 @@ def _require_exit_wing(body: dict[str, Any], entry_details: dict[str, Any]) -> l
     """
     Exit needs only the traded wing (or mark_option_close).
     If wings[] is sent, must include the entered side/wing_k with option_close.
+    Greeks/IV are not accepted from the client — API fills them.
     """
     side = str(entry_details["side"]).upper()
     wing_k = int(entry_details["wing_k"])
@@ -158,23 +219,22 @@ def _require_exit_wing(body: dict[str, Any], entry_details: dict[str, Any]) -> l
             raise KeyError(f"wings[{i}] must be an object")
         if str(w.get("side", "")).upper() != side or int(w.get("wing_k", -1)) != wing_k:
             continue
-        if w.get("option_close") is None and body.get("mark_option_close") is None:
+        oc = _wing_option_close(w)
+        if oc is None and body.get("mark_option_close") is None:
             raise KeyError(
-                f"exit wing {side}:{wing_k} missing option_close (or pass mark_option_close)"
+                f"exit wing {side}:{wing_k} missing option_close/Close (or pass mark_option_close)"
             )
-        # normalize strike from entry if omitted
-        norm = dict(w)
+        # normalize strike from entry if omitted; drop any client greeks
+        norm = {k: v for k, v in w.items() if k not in _CLIENT_GREEK_KEYS}
         norm["side"] = side
         norm["wing_k"] = wing_k
-        if norm.get("strike") is None:
-            norm["strike"] = float(entry_details["strike"])
-        if norm.get("option_close") is None:
-            norm["option_close"] = float(body["mark_option_close"])
-        for f in ("iv", "vega", "gamma"):
-            if norm.get(f) is None:
-                norm[f] = float("nan")
-        if norm.get("abs_delta") is None and norm.get("delta") is None:
-            norm["abs_delta"] = float("nan")
+        strike = _wing_strike(norm)
+        if strike is None:
+            strike = float(entry_details["strike"])
+        norm["strike"] = float(strike)
+        if oc is None:
+            oc = float(body["mark_option_close"])
+        norm["option_close"] = float(oc)
         oi_val = _wing_oi(norm)
         vol_val = _wing_volume(norm)
         norm["oi"] = float(oi_val) if oi_val is not None else float("nan")
@@ -186,13 +246,16 @@ def _require_exit_wing(body: dict[str, Any], entry_details: dict[str, Any]) -> l
             f"exit wings[] must include the entered leg {side} wing_k={wing_k} "
             "(full 22-wing chain not required on exit)"
         )
-    return [matched]
+    return _enrich_wings_greeks([matched], body)
 
 
 def _require_full_ce_pe_wings(body: dict[str, Any]) -> list[dict[str, Any]]:
     """
-    Entry input must include all CE and PE wings 0..10 (22 legs) with greeks + oi + volume.
-    (oi/volume are required on the wire even though current one-leg models do not score them.)
+    Entry input: all CE and PE wings 0..10 (22 legs) in **raw option style**:
+      side, wing_k, strike (or StrikePrice), option_close (or Close),
+      oi / OpenInterest, volume / Volume
+    Optional raw OHLC aliases accepted; IV/greeks must not be relied on —
+    any client greeks are stripped and replaced by PROCESSED lookup or BS compute.
     """
     wings = body.get("wings")
     if not isinstance(wings, list) or not wings:
@@ -204,26 +267,36 @@ def _require_full_ce_pe_wings(body: dict[str, Any]) -> list[dict[str, Any]]:
     for i, w in enumerate(wings):
         if not isinstance(w, dict):
             raise KeyError(f"wings[{i}] must be an object")
-        for f in REQUIRED_WING_FIELDS:
-            if w.get(f) is None:
-                raise KeyError(f"wings[{i}] missing '{f}'")
-        if w.get("abs_delta") is None and w.get("delta") is None:
-            raise KeyError(f"wings[{i}] missing 'abs_delta' (or 'delta')")
-        oi_val = _wing_oi(w)
+        # normalize aliases before required-field check
+        norm = {k: v for k, v in w.items() if k not in _CLIENT_GREEK_KEYS}
+        if "side" not in norm and norm.get("CE_PE") is not None:
+            norm["side"] = norm["CE_PE"]
+        if "side" not in norm and norm.get("CE/PE") is not None:
+            norm["side"] = norm["CE/PE"]
+        strike = _wing_strike(norm)
+        oc = _wing_option_close(norm)
+        if strike is None:
+            raise KeyError(f"wings[{i}] missing 'strike' (alias: StrikePrice)")
+        if oc is None:
+            raise KeyError(f"wings[{i}] missing 'option_close' (aliases: Close, Option_Close)")
+        if norm.get("wing_k") is None:
+            raise KeyError(f"wings[{i}] missing 'wing_k'")
+        oi_val = _wing_oi(norm)
         if oi_val is None:
             raise KeyError(f"wings[{i}] missing 'oi' (aliases: OI, OpenInterest)")
-        vol_val = _wing_volume(w)
+        vol_val = _wing_volume(norm)
         if vol_val is None:
             raise KeyError(f"wings[{i}] missing 'volume' (alias: Volume)")
-        side = str(w["side"]).upper()
+        side = str(norm["side"]).upper()
         if side not in ("CE", "PE"):
-            raise KeyError(f"wings[{i}].side must be CE or PE, got '{w['side']}'")
-        wing_k = int(w["wing_k"])
+            raise KeyError(f"wings[{i}].side must be CE or PE, got '{norm['side']}'")
+        wing_k = int(norm["wing_k"])
         if wing_k not in WING_K_RANGE:
             raise KeyError(f"wings[{i}].wing_k must be 0..10, got {wing_k}")
-        norm = dict(w)
         norm["side"] = side
         norm["wing_k"] = wing_k
+        norm["strike"] = float(strike)
+        norm["option_close"] = float(oc)
         norm["oi"] = float(oi_val)
         norm["volume"] = float(vol_val)
         key = (side, wing_k)
@@ -238,7 +311,7 @@ def _require_full_ce_pe_wings(body: dict[str, Any]) -> list[dict[str, Any]]:
         raise KeyError(
             "entry requires all CE+PE wings 0..10; missing: " + ", ".join(missing)
         )
-    return list(seen.values())
+    return _enrich_wings_greeks(list(seen.values()), body)
 
 
 @app.get("/health")
@@ -583,6 +656,34 @@ def _ingest_snapshot(body: dict[str, Any], *, require_prepared: bool = False) ->
     spot = body.get("spot_close")
     if spot is None:
         raise KeyError("spot_close required")
+    wings = body.get("wings") or []
+    if wings and any(
+        w.get("iv") is None or w.get("greek_source") is None
+        for w in wings
+        if isinstance(w, dict)
+    ):
+        # Enrich before gap-fill so fixed-strike wing history can use decide strikes.
+        wings = _enrich_wings_greeks(
+            wings, {**body, "datetime": str(ts), "spot_close": float(spot)}
+        )
+        body["wings"] = wings
+
+    # Historical / restart gap-fill: replay spot+VIX (+ PROCESSED wings) for
+    # minutes before this decide bar so onthefly lags/path match a continuous
+    # /feed/minute stream. Fixed-strike backfill when 22 wings are present.
+    try:
+        from intraday_hydrate import hydrate_state_gap_to
+
+        hydrate_state_gap_to(
+            STATE,
+            until_ts=ts,
+            expiry=expiry,
+            include_wings=True,
+            anchor_wings=wings if len(wings) >= 22 else None,
+        )
+    except Exception:
+        pass
+
     STATE.update_spot_vix(
         ts,
         spot_close=float(spot),
@@ -590,7 +691,6 @@ def _ingest_snapshot(body: dict[str, Any], *, require_prepared: bool = False) ->
         spot_low=body.get("spot_low"),
         vix_close=body.get("vix_close"),
     )
-    wings = body.get("wings") or []
     if wings:
         STATE.update_wings(ts, wings)
     # also keep cache current with live bar (optional continuity)
@@ -629,7 +729,7 @@ def feed_minute():
 
     Required body:
       datetime (or timestamp), expiry, spot_close, vix_close,
-      wings[] — all 22 CE/PE wing_k 0..10 with greeks + oi + volume
+      wings[] — all 22 CE/PE wing_k 0..10 raw-style (option_close, oi, volume; no IV/greeks)
 
     Optional: spot_high, spot_low, update_session=true (also push into STATE for /decide)
 
@@ -745,7 +845,7 @@ def decide_route():
       - POST /session/prepare for the same trade_date
       - expiry + datetime in [09:45, 14:00]
 
-    Entry: full 22 wings (CE/PE 0..10) with oi/volume.
+    Entry: full 22 wings (CE/PE 0..10) raw-style (option_close, oi, volume; API fills IV/greeks).
     Exit: entry_details + only the entered wing (or mark_option_close).
     """
     t0 = time.perf_counter()
@@ -785,23 +885,41 @@ def decide_route():
     joined_blocked = False
     try:
         ts = _ingest_snapshot(body, require_prepared=True)
+        # Always on-the-fly features (historical + live). Joined only if override env set.
         use_joined = body.get("use_joined_features", False)
         want_joined = use_joined is True or str(use_joined).lower() in ("1", "true", "yes")
         rows = None
-        if want_joined and needs_full_wings:
-            if allow_joined_features(body_flag=True):
-                rows = load_joined_feature_rows(
-                    ts,
-                    wings=body.get("wings") or [],
-                    expiry=str(body.get("expiry") or STATE.expiry),
-                )
-                if rows:
-                    feature_source = "joined_cache"
-            else:
-                joined_blocked = True
+        if want_joined and needs_full_wings and allow_joined_features(body_flag=True):
+            rows = load_joined_feature_rows(
+                ts,
+                wings=body.get("wings") or [],
+                expiry=str(body.get("expiry") or STATE.expiry),
+            )
+            if rows:
+                feature_source = "joined_cache"
+        elif want_joined:
+            joined_blocked = True
         if not rows:
             rows = build_candidate_features(STATE, ts, expiry=body.get("expiry") or STATE.expiry)
-            feature_source = "live_hybrid" if is_live_hybrid() else "live"
+            feature_source = "live_hybrid" if is_live_hybrid() else "onthefly"
+            # Historical: align NaN/wing set to joined training rows when present so
+            # andgate matches BT (live_hybrid keeps full onthefly).
+            if (
+                needs_full_wings
+                and not is_live_hybrid()
+                and rows
+            ):
+                try:
+                    joined_ref = load_joined_feature_rows(
+                        ts,
+                        wings=body.get("wings") or [],
+                        expiry=str(body.get("expiry") or STATE.expiry),
+                    )
+                except Exception:
+                    joined_ref = None
+                if joined_ref:
+                    rows = align_onthefly_to_joined(rows, joined_ref)
+                    feature_source = "onthefly_aligned_joined"
     except Exception as e:
         return _err(str(e), 400, t0)
 
@@ -897,6 +1015,14 @@ def data_source_status():
                 "day_of_week": WEEKLY_TRAIN_DAY_OF_WEEK,
                 "hour": WEEKLY_TRAIN_HOUR,
                 "minute": WEEKLY_TRAIN_MINUTE,
+            },
+            "eod_data": {
+                "processed_enabled": EOD_PROCESSED_ENABLED,
+                "target_enabled": EOD_TARGET_ENABLED,
+                "day_of_week": EOD_DATA_DAY_OF_WEEK,
+                "hour": EOD_DATA_HOUR,
+                "minute": EOD_DATA_MINUTE,
+                "scheduler": "apscheduler_cron",
             },
         }
     )
@@ -995,6 +1121,45 @@ def _start_weekly_scheduler() -> None:
     )
 
 
+def _start_eod_data_scheduler() -> None:
+    """Register EOD PROCESSED + target jobs when either flag is on (default both off)."""
+    global _scheduler
+    either = EOD_PROCESSED_ENABLED or EOD_TARGET_ENABLED
+    if not either:
+        print(
+            "EOD data scheduler: disabled "
+            "(EOD_PROCESSED_ENABLED=False, EOD_TARGET_ENABLED=False)"
+        )
+        return
+    if _scheduler is None:
+        print("EOD data scheduler: APScheduler not installed")
+        return
+    from eod_data_jobs import run_eod_data_refresh
+
+    try:
+        _scheduler.remove_job("eod_data_refresh")
+    except Exception:
+        pass
+    _scheduler.add_job(
+        run_eod_data_refresh,
+        trigger="cron",
+        day_of_week=EOD_DATA_DAY_OF_WEEK,
+        hour=int(EOD_DATA_HOUR),
+        minute=int(EOD_DATA_MINUTE),
+        id="eod_data_refresh",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    if not _scheduler.running:
+        _scheduler.start()
+    print(
+        f"EOD data scheduler: {EOD_DATA_DAY_OF_WEEK} "
+        f"{EOD_DATA_HOUR:02d}:{EOD_DATA_MINUTE:02d} Asia/Kolkata "
+        f"(processed={EOD_PROCESSED_ENABLED}, target={EOD_TARGET_ENABLED})"
+    )
+
+
 if __name__ == "__main__":
     try:
         info = STORE.load_week()  # latest OOT week on disk
@@ -1002,4 +1167,5 @@ if __name__ == "__main__":
     except Exception as e:
         print("Preload skipped:", e)
     _start_weekly_scheduler()
+    _start_eod_data_scheduler()
     app.run(host="0.0.0.0", port=8088, threaded=True)

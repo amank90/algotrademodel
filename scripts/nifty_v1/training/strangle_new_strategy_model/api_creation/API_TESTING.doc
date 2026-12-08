@@ -13,6 +13,45 @@
 <p>Re-capture: <code>python _capture_api_outputs.py</code> then <code>python _gen_api_testing_md.py</code>.</p>
 <p>Word copies: <code>python _md_to_doc.py</code> → <code>API_TESTING.docx</code> + <code>API_TESTING.doc</code>.</p>
 <p>&nbsp;</p>
+<h3>Wing wire format (raw options only)</h3>
+<p>&nbsp;</p>
+<p>Entry candidates = <b>raw option tape</b> (strikes + premiums + OI/volume).</p>
+<p>&nbsp;</p>
+<p><b>Do not pass</b> (API strips/ignores and fills itself):</p>
+<li>Greeks: <code>pe_IV</code> / <code>ce_IV</code> / vegas / gammas / <code>abs_delta_sum</code></li>
+<li>Entry signals: <code>p120</code>, <code>broke_sess_*</code>, <code>broke_roll15_*</code>, <code>mins_below_support_15</code>, <code>mins_above_resist_15</code></li>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Built-in</th>
+<th>Source</th>
+</tr>
+<tr>
+<td>Trend filters</td>
+<td>Scored book (Datetime, wing_k) else spot SR (NIFTY_SPOT + ring)</td>
+</tr>
+<tr>
+<td>p120</td>
+<td>Scored book else predict_entry after greek enrich</td>
+</tr>
+<tr>
+<td>Greeks</td>
+<td>historical → PROCESSED / BS; live_hybrid → BS</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Required per candidate: <code>wing_k</code>, <code>pe_strike</code>, <code>ce_strike</code>, <code>pe_close</code>, <code>ce_close</code> (+ optional OI/volume).</p>
+<p>Canonical raw body: <b><code>_postman_raw_enter.json</code></b> / <code>api_io_json/decide_raw_enter.json</code> (wings <b>1..4</b>).</p>
+<p>&nbsp;</p>
+<h3>EOD pipelines (APScheduler cron — default OFF)</h3>
+<p>&nbsp;</p>
+<p>No HTTP trigger. After raw options (+ PROCESSED) land for the day:</p>
+<p>&nbsp;</p>
+<p>1. <b>Target + winrate</b> (<code>EOD_TARGET_WINRATE_ENABLED</code>, default <b>False</b>) — label latest PROCESSED day into <code>target_variable_strangle_pnl_90_120_hourly_1515_0930_1430</code> (skip if <code>TradeDate</code> already present); rebuild <code>strangle_wing_winrate_120m.parquet</code>.</p>
+<p>2. <b>Thr calibration</b> (<code>EOD_THR_CALIBRATION_ENABLED</code>, default <b>False</b>) — week60 <code>thr_raw</code> → shrink/floor → append <code>thr_week_lb60d_a070_floor075.parquet</code> (skip if that <code>oot_monday</code> already calibrated); reload <code>ThrStore</code>.</p>
+<p>&nbsp;</p>
+<p>Cron: <code>EOD_DATA_*</code> in <code>config.py</code> (default Mon–Fri <b>18:30</b> IST). Status: <code>GET /data/source</code> → <code>eod_data</code>.</p>
+<p>&nbsp;</p>
 <p>---</p>
 <p>&nbsp;</p>
 <h2>0) Start server</h2>
@@ -305,7 +344,9 @@ python app.py</pre>
 <p>---</p>
 <h2>3) Enter (wings 1–4)</h2>
 <p>&nbsp;</p>
-<p>Send <b>all</b> locked wings <code>{1,2,3,4}</code> with premiums + <code>p120</code>. <code>prefer_lower_wing</code> picks lowest wing among those that pass thr + filters. Canonical fixture: <code>_postman_enter_wings_1_4.json</code>.</p>
+<p>Send <b>all</b> locked wings <code>{1,2,3,4}</code> as <b>raw</b> legs only (strikes + premiums + OI/volume).</p>
+<p><b>Do not</b> send <code>p120</code> or trend-filter fields — the API fills them. <code>prefer_lower_wing</code> picks lowest wing among those that pass thr + filters.</p>
+<p>Canonical raw fixture: <b><code>_postman_raw_enter.json</code></b> (also <code>api_io_json/decide_raw_enter.json</code>).</p>
 <p>&nbsp;</p>
 <pre>POST /decide</pre>
 <p>&nbsp;</p>
@@ -2362,16 +2403,17 @@ python app.py</pre>
 }</pre>
 <p>&nbsp;</p>
 <p>---</p>
-<h2>Thr fine-tune (weekly)</h2>
+<h2>Thr fine-tune (weekly) + EOD thr calibration</h2>
 <p>&nbsp;</p>
-<p>For OOT Monday <code>mon</code>:</p>
-<p>1. <code>thr_raw</code> = best thr on prior <b>60 calendar days</b> only (grid max sum_ret).</p>
+<p>For OOT Monday <code>mon</code> (same formula as EOD thr pipeline when <code>EOD_THR_CALIBRATION_ENABLED=True</code>):</p>
+<p>1. <code>thr_raw</code> = best thr on prior <b>60 calendar days</b> only (grid max sum_ret on scored candidates).</p>
 <p>2. <code>thr_applied = clip(0.72 + 0.70·(raw − 0.72), 0.75, 0.90)</code>.</p>
 <p>3. API serves flat week thr from <code>thr_week_lb60d_a070_floor075.parquet</code>.</p>
 <p>&nbsp;</p>
 <p>Path threshold is <b>not</b> week-tuned: fixed <code>thr_path=0.45</code>. Historical path probabilities come from the weekly-trained path model via <code>scored_path_steps_trend.parquet</code>.</p>
 <p>&nbsp;</p>
 <p>Also: <code>GET /train/validate_thr</code>, <code>python validate_thr_pipeline.py</code>.</p>
+<p>EOD cron status: <code>GET /data/source</code> → <code>eod_data</code> (both flags default <b>False</b>).</p>
 <p>&nbsp;</p>
 <p>---</p>
 <p>&nbsp;</p>
