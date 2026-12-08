@@ -9,6 +9,34 @@ Each step shows **Input** then the captured live **Output** (from `_api_scenario
 Re-capture: `python _capture_api_outputs.py` then `python _gen_api_testing_md.py`.  
 Word copies: `python _md_to_doc.py` → `API_TESTING.docx` + `API_TESTING.doc`.
 
+### Wing wire format (raw options only)
+
+Entry candidates = **raw option tape** (strikes + premiums + OI/volume).  
+
+**Do not pass** (API strips/ignores and fills itself):
+- Greeks: `pe_IV` / `ce_IV` / vegas / gammas / `abs_delta_sum`
+- Entry signals: `p120`, `broke_sess_*`, `broke_roll15_*`, `mins_below_support_15`, `mins_above_resist_15`
+
+| Built-in | Source |
+|----------|--------|
+| Entry features (all ~114) | **On the fly** from PROCESSED + spot/VIX (`feature_builder.py`) |
+| `p120` | `predict_entry` on those live-built features |
+| Fallback | Greek enrich only if tape/build fails |
+
+Required per candidate: `wing_k`, `pe_strike`, `ce_strike`, `pe_close`, `ce_close` (+ optional OI/volume).  
+Canonical raw body: **`_postman_raw_enter.json`** / `api_io_json/decide_raw_enter.json` (wings **1..4**).
+
+### Cron jobs (APScheduler — all default OFF)
+
+Timezone **Asia/Kolkata**. No HTTP trigger for the cron itself (manual train: `POST /train/weekly`). Status: `GET /data/source` → `eod_data` / `weekly_train`.
+
+| Job | Flag(s) | Default schedule | Does |
+|-----|---------|------------------|------|
+| `eod_data_refresh` | `EOD_TARGET_WINRATE_ENABLED` and/or `EOD_THR_CALIBRATION_ENABLED` | Mon–Fri **18:30** | (1) Target + winrate — label latest PROCESSED day into `target_variable_strangle_pnl_90_120_hourly_1515_0930_1430` (skip if `TradeDate` already present); rebuild `strangle_wing_winrate_120m.parquet`. (2) Thr calibration — week60 `thr_raw` → shrink/floor → append `thr_week_lb60d_a070_floor075.parquet` (skip if that `oot_monday` already calibrated); reload `ThrStore`. |
+| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:00** | Patch + execute rolling entry120+path notebook for latest OOT Monday (`execute_notebook=True`). |
+
+See `README.md` → **Cron jobs** for full paths and formulas.
+
 ---
 
 ## 0) Start server
@@ -291,7 +319,9 @@ POST /session/reset
 ---
 ## 3) Enter (wings 1–4)
 
-Send **all** locked wings `{1,2,3,4}` with premiums + `p120`. `prefer_lower_wing` picks lowest wing among those that pass thr + filters. Canonical fixture: `_postman_enter_wings_1_4.json`.
+Send **all** locked wings `{1,2,3,4}` as **raw** legs only (strikes + premiums + OI/volume).  
+**Do not** send `p120` or trend-filter fields — the API fills them. `prefer_lower_wing` picks lowest wing among those that pass thr + filters.  
+Canonical raw fixture: **`_postman_raw_enter.json`** (also `api_io_json/decide_raw_enter.json`).
 
 ```http
 POST /decide
@@ -2436,16 +2466,17 @@ POST /train/weekly
 ```
 
 ---
-## Thr fine-tune (weekly)
+## Thr fine-tune (weekly) + EOD thr calibration
 
-For OOT Monday `mon`:
-1. `thr_raw` = best thr on prior **60 calendar days** only (grid max sum_ret).
+For OOT Monday `mon` (same formula as EOD thr pipeline when `EOD_THR_CALIBRATION_ENABLED=True`):
+1. `thr_raw` = best thr on prior **60 calendar days** only (grid max sum_ret on scored candidates).
 2. `thr_applied = clip(0.72 + 0.70·(raw − 0.72), 0.75, 0.90)`.
 3. API serves flat week thr from `thr_week_lb60d_a070_floor075.parquet`.
 
 Path threshold is **not** week-tuned: fixed `thr_path=0.45`. Historical path probabilities come from the weekly-trained path model via `scored_path_steps_trend.parquet`.
 
-Also: `GET /train/validate_thr`, `python validate_thr_pipeline.py`.
+Also: `GET /train/validate_thr`, `python validate_thr_pipeline.py`.  
+Cron status: `GET /data/source` → `eod_data` / `weekly_train` (all flags default **False**).
 
 ---
 

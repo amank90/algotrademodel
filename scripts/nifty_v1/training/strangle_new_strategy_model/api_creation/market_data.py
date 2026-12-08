@@ -68,7 +68,7 @@ def load_vix(repo: Path | None = None, *, force: bool = False) -> pd.DataFrame:
     return _VIX
 
 
-def compute_priors(trade_date: date, *, repo: Path | None = None) -> dict[str, float]:
+def compute_priors(trade_date: date, *, repo: Path | None = None) -> dict[str, Any]:
     spot = load_spot(repo)
     vix = load_vix(repo)
     td = pd.Timestamp(trade_date).normalize()
@@ -76,7 +76,6 @@ def compute_priors(trade_date: date, *, repo: Path | None = None) -> dict[str, f
     before = [d for d in days if d < td]
     if not before:
         raise ValueError(f"no prior session before {trade_date}")
-    prior = before[-1]
     eod = (
         spot.loc[spot["minute"] == EOD_MIN, ["day", "Close"]]
         .drop_duplicates("day", keep="last")
@@ -84,8 +83,14 @@ def compute_priors(trade_date: date, *, repo: Path | None = None) -> dict[str, f
     )
     hi = spot.groupby("day")["High"].max()
     lo = spot.groupby("day")["Low"].min()
-    if prior not in eod.index:
-        raise ValueError(f"prior {prior.date()} missing 15:15 EOD")
+    # Walk back over half-days / holidays missing 15:15 (e.g. 2024-11-01)
+    prior = None
+    for d in reversed(before):
+        if d in eod.index:
+            prior = d
+            break
+    if prior is None:
+        raise ValueError(f"no prior session with 15:15 EOD before {trade_date}")
     prior_eod_spot = float(eod.loc[prior])
     prior_day_range = float(hi.loc[prior] - lo.loc[prior])
     ve = vix.loc[(vix["day"] == prior) & (vix["minute"] == EOD_MIN), "vix_close"]
@@ -95,6 +100,7 @@ def compute_priors(trade_date: date, *, repo: Path | None = None) -> dict[str, f
         "prior_eod_vix": prior_eod_vix,
         "prior_day_range": prior_day_range,
         "r5_norm": float("nan"),
+        "prior_session": str(prior.date()),
     }
 
 

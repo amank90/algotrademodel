@@ -103,10 +103,7 @@ edge_no_oi = {
             "wing_k": wk,
             "strike": (24300.0 + wk * 50) if side == "CE" else (24300.0 - wk * 50),
             "option_close": 100.0,
-            "iv": 0.1,
-            "abs_delta": 0.3,
-            "vega": 1000.0,
-            "gamma": 0.0005,
+            # intentionally missing oi/volume (and no client greeks)
         }
         for side in ("CE", "PE")
         for wk in range(0, 11)
@@ -165,6 +162,51 @@ _more_fp = root / "_parity_more_examples.json"
 if _more_fp.is_file():
     more_parity = json.loads(_more_fp.read_text(encoding="utf-8"))
 
+multi_parity = {}
+_multi_fp = root / "_parity_multi_date_results.json"
+if _multi_fp.is_file():
+    multi_parity = json.loads(_multi_fp.read_text(encoding="utf-8"))
+
+
+def _fmt_multi_table(mp: dict) -> str:
+    lines = [
+        "| Date | Signal | BT side/wing/strike | API action | p15 BT / API | prem BT (fill) / API (signal) | Match |",
+        "|------|--------|---------------------|------------|--------------|-------------------------------|-------|",
+    ]
+    for r in mp.get("results") or []:
+        if not r.get("enter_match") and r.get("stage"):
+            lines.append(
+                f"| {r.get('trade_date')} | - | - | FAIL ({r.get('stage')}) | - | - | NO |"
+            )
+            continue
+        bt = r.get("bt") or {}
+        api = r.get("api") or {}
+        pred = api.get("pred") or {}
+        p15a = pred.get("15m")
+        wing = f"{bt.get('side')}/{bt.get('wing_k')}/{int(bt.get('strike', 0))}"
+        p15 = f"{float(bt.get('pred_p_15m', 0)):.4f} / {float(p15a):.4f}" if p15a is not None else "-"
+        prem = f"{bt.get('entry_premium')} / {api.get('entry_premium')}"
+        ok = "OK" if r.get("enter_match") and r.get("pred_p_15m_match") else "NO"
+        lines.append(
+            f"| {r.get('trade_date')} | {r.get('signal_bar')} | {wing} | "
+            f"{api.get('action')} {api.get('side')}:{api.get('wing_k')} | {p15} | {prem} | {ok} |"
+        )
+    header = (
+        f"Flask test-client parity (`_parity_multi_date_results.json`, regen: "
+        f"`python _parity_multi_date.py`): "
+        f"**{mp.get('enter_match')}/{mp.get('n')}** enter side·wing·strike, "
+        f"**{mp.get('pred_p_15m_match')}/{mp.get('n')}** `pred_p_15m`."
+    )
+    return header + "\n\n" + "\n".join(lines)
+
+
+multi_parity_md = (
+    _fmt_multi_table(multi_parity)
+    if multi_parity
+    else "_Run `python _parity_multi_date.py` to generate._"
+)
+
+
 def _fmt_more_table(mp: dict) -> str:
     lines = [
         "| Date | i | BT signal | BT side/wing/strike | API match wing | preds | exit_reason BT -> API | fill_return~BT |",
@@ -210,6 +252,16 @@ Verified against strategy lock
 Base URL: `http://127.0.0.1:8088`  
 All `/decide` bodies below are **full JSON** (22 wings where required). Matching fixtures also live next to this file as `_postman_*.json`.  
 Each step shows **Input** then the captured live **Output** immediately below (from `_api_scenario_outputs.json`).
+
+### Wing wire format (raw options — no client greeks)
+
+Entry / feed wings must look like the raw option tape (price + OI + volume). **Do not pass IV/delta/vega/gamma** — the API strips any client greeks and fills them from:
+
+- **`historical`:** `NIFTY_OPTION_PROCESSED_*` at that minute (fallback: Black–Scholes compute)
+- **`live_hybrid`:** Black–Scholes compute on the fly from `spot_close` + `option_close`
+
+Required per wing: `side`, `wing_k`, `strike` (or `StrikePrice`), `option_close` (or `Close`), `oi` / `OpenInterest`, `volume` / `Volume`.  
+Canonical full entry body: `_postman_real_enter.json` (CE+PE `wing_k` 0..10 = **22 wings**).
 
 ---
 
@@ -797,6 +849,8 @@ Compared against
 `data/backtests/v1/nifty/one_leg_buy_next_andgate_0945_1400_10_15_20_30m_rolling_2022_2026_tuned_dsp005_tp6_rev005_max2_cd15/trade_sheet_all_latest.csv`  
 (same notebook lock: thr 0.60/0.70, dsp0.05, TP6, rev0.05, max2, **cd15**).
 
+API entry bodies use **raw-style 22 wings** (no client greeks) built from `NIFTY_OPTION_PROCESSED` at the BT `signal_bar`, with `use_joined_features: true`.
+
 ### Important lag-1 difference
 
 | | Backtest | Live API `/decide` |
@@ -808,21 +862,18 @@ Compared against
 
 API enter responses already note: `lag-1: treat this bar as SIGNAL; fill next minute`.  
 **Wing selection (side / wing_k / strike) and model preds match the backtest signal bar** when the API is allowed to enter.  
-Premiums/returns and sometimes 2nd-entry timing differ until fill/cooldown use T+1.
+Premiums differ by design (fill vs signal).
 
-### Extended examples (more days)
+### Multi-date parity (latest run — raw wings)
+
+{multi_parity_md}
+
+### Extended examples (more days / exits)
 
 {more_parity_md}
 
-**Highlights from this run**
-- **Wing + preds:** matched on every successful API enter (e.g. 2026-06-09 PE5 twice, 2026-07-21 PE3/PE7, 2026-07-24 CE4, 2026-08-19 PE10, 2026-08-20 CE6, 2026-05-18 CE5, 2026-05-21 PE8).
-- **Full match examples (wing + preds + exit_reason + fill-premium return):** 2026-06-09 both entries; 2026-07-21 entry1; 2026-07-24; 2026-08-19 entry1.
-- **2nd-entry cooldown misses:** e.g. 2026-08-19 i=2 signal 10:19 blocked by API (`free_at` 10:20) while BT allows fill at 10:20 (`fill < free_at` is false at equality). Same pattern on 2026-05-21 i=2 / 2026-06-12 i=2.
-- **Exit reason diffs from lag-1 entry_spot/premium:** 2026-07-21 i=2 BT `hold_15m` vs API `rev_spot`.
-- **BT-only reason label:** 2026-06-12 `hold_15m_feat` vs API `hold_15m`.
-- **Feed window:** 2026-08-20 exit 14:15 may be outside API feed end (14:00) so exit call fails.
-
-Raw JSON: `_parity_more_examples.json` (regen: `python _parity_more_examples.py`).
+Raw JSON: `_parity_multi_date_results.json` · `_parity_more_examples.json`  
+Regen: `python _parity_multi_date.py` · `python _parity_more_examples.py` (server optional for multi-date; more-examples needs `:8088`).
 
 ### 2026-08-12 - matches wing selection
 
@@ -856,6 +907,7 @@ Scenario B (enter @ 10:05 then TP) is a **mechanics demo**, not the BT day path:
 
 ## Quick checklist
 
+- [ ] Entry wings are **raw** (no `iv`/`delta`/`vega`/`gamma`) — 22 CE+PE
 - [ ] A5 -> `max_entries_reached`
 - [ ] B3 -> `take_profit` and `premium_return_pct > 0`
 - [ ] B-alt -> `hold_15m` and `premium_return_pct > 0`
@@ -867,15 +919,16 @@ Scenario B (enter @ 10:05 then TP) is a **mechanics demo**, not the BT day path:
 - [ ] D8 -> `andgate_not_met`
 - [ ] Aug-12 side/wing/strike matches backtest signal bars
 - [ ] Aug-19 09:49 side/wing/strike matches backtest
-- [ ] Extended parity table: wing/pred matches on successful enters
+- [ ] Multi-date parity: wing/pred matches on successful enters
 
-**Automated:** with `python app.py` running:
+**Automated:**
 
 ```bash
-python _run_scenario_tests.py
+python _parity_multi_date.py          # BT vs API, several dates (test client)
+python _run_scenario_tests.py         # needs python app.py on :8088
 ```
 
-Writes `_scenario_test_results.json` (A max-entries, B take-profit, C cooldown, D edges). Latest live run: **16/16 passed**.
+Writes `_parity_multi_date_results.json` / `_scenario_test_results.json`.
 
 ---
 
@@ -883,9 +936,11 @@ Writes `_scenario_test_results.json` (A max-entries, B take-profit, C cooldown, 
 
 | File | Use |
 |------|-----|
+| `_postman_real_enter.json` | **Canonical full entry** (22 raw wings) — A1 |
 | `_run_scenario_tests.py` | automated A/B/C/D live suite |
 | `_scenario_test_results.json` | last automated pass/fail report |
-| `_postman_real_enter.json` | A1 |
+| `_parity_multi_date.py` | multi-date BT parity (raw wings) |
+| `_parity_multi_date_results.json` | latest multi-date parity table |
 | `_postman_scenario_a_exit1.json` | A2 |
 | `_postman_real_enter2.json` | A3 |
 | `_postman_scenario_a_exit2.json` | A4 |

@@ -69,6 +69,20 @@ WEEKLY_TRAIN_MODEL_GROUP = (
     "one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling_test_aug24_nov2026"
 )
 
+# ---------------------------------------------------------------------------
+# EOD data pipelines (raw day landed → PROCESSED → target). Default OFF.
+# ---------------------------------------------------------------------------
+# 1) Check latest-year raw NIFTY_OPTION_{year}.parquet for new rows and append
+#    into NIFTY_OPTION_PROCESSED_{year}.parquet (same BS path as process notebook).
+# 2) Label that latest day into
+#    target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400
+# Run via Flask APScheduler cron after raw options for the day are updated (no HTTP trigger).
+EOD_PROCESSED_ENABLED = False
+EOD_TARGET_ENABLED = False
+EOD_DATA_DAY_OF_WEEK = "mon-fri"  # APScheduler cron day_of_week
+EOD_DATA_HOUR = 18  # Asia/Kolkata — after cash close + raw drop
+EOD_DATA_MINUTE = 30
+
 # Single rolling model tree (no "group"). One OOT-week folder loaded at a time.
 MODEL_DIR = MODEL_ROOT / "one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling"
 
@@ -84,7 +98,7 @@ STRATEGY = {
     "rev_spot_pct": 0.05,
     "max_entries_per_day": 2,
     "reentry_cooldown_min": 15,
-    "entry_clock_start": dt_time(9, 46),
+    "entry_clock_start": dt_time(9, 45),  # same as BT ENTRY_START (09:45–14:00)
     "entry_clock_end": dt_time(14, 0),
     "feed_start": dt_time(9, 45),  # API accepts timestamps from here…
     "feed_end": dt_time(14, 0),  # …through 14:00 (inclusive)

@@ -12,221 +12,133 @@
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 100.0,
-      "iv": 0.1,
-      "abs_delta": 0.3,
-      "vega": 1000.0,
-      "gamma": 0.0005
+      "option_close": 100.0
     }
   ]
 }

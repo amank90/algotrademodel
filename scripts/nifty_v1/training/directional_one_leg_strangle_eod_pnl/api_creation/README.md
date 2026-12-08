@@ -109,61 +109,122 @@ Optional: `{"auto_from_disk": false}` to skip disk. `/cache/upsert` if files are
 Required: `expiry`, `datetime`, `spot_close`, wings…  
 Do **not** send `spot_0915` / `spot_0916`.
 
+**Entry input must include all 22 wings** — CE and PE for `wing_k` **0..10**, each in **raw option style** (no IV/greeks):
+
+| Field | Aliases | Notes |
+|-------|---------|--------|
+| `side` | `CE_PE`, `CE/PE` | `CE` or `PE` |
+| `wing_k` | | `0..10` |
+| `strike` | `StrikePrice` | |
+| `option_close` | `Close`, `Option_Close` | last price |
+| `oi` | `OI`, `OpenInterest` | |
+| `volume` | `Volume` | |
+
+**Do not send** `iv` / `delta` / `abs_delta` / `vega` / `gamma` — if present they are **ignored**. The API fills greeks:
+
+| Mode | Greek source |
+|------|----------------|
+| `historical` | Prefer `data/features/v1/nifty/NIFTY_OPTION_PROCESSED_{year}.parquet` at that minute; else Black–Scholes compute from spot + option_close |
+| `live_hybrid` | Always **compute on the fly** (same BS formulas as the processed-options notebook) |
+
+Canonical full body (22 wings): **`_postman_real_enter.json`**. Verified live I/O:
+
 ```json
+POST /decide
 {
-  "datetime": "2026-10-15 09:45:00",
-  "expiry": "2026-10-21",
-  "spot_close": 24100.0,
-  "spot_high": 24105.0,
-  "spot_low": 24095.0,
-  "vix_close": 12.5,
+  "mode": "entry",
+  "use_joined_features": true,
+  "datetime": "2026-08-12 11:05:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24296.75,
+  "spot_high": 24300.75,
+  "spot_low": 24293.35,
+  "vix_close": 11.99,
   "wings": [
-    {"side":"CE","wing_k":0,"strike":24100,"option_close":118.5,
-     "iv":0.11,"abs_delta":0.51,"vega":4.8,"gamma":0.0012,"oi":120000,"volume":900}
+    {"side":"CE","wing_k":0,"strike":24300.0,"option_close":255.6,"oi":1181830.0,"volume":21905.0},
+    {"side":"CE","wing_k":1,"strike":24350.0,"option_close":225.6,"oi":211120.0,"volume":8645.0},
+    "... CE wing_k 2..10 + PE wing_k 0..10 — see _postman_real_enter.json ..."
   ]
 }
 ```
 
-**Entry input must include all 22 wings** — CE and PE for `wing_k` **0..10**, each with:
-`side`, `wing_k`, `strike`, `option_close`, `iv`, `abs_delta` (or `delta`), `vega`, `gamma`, **`oi`**, **`volume`**.
+```json
+// response (excerpt)
+{
+  "ok": true,
+  "feature_source": "joined_cache",
+  "result": {
+    "action": "enter",
+    "side": "PE",
+    "wing_k": 6,
+    "strike": 24000.0,
+    "entry_premium": 74.1,
+    "entry_ts": "2026-08-12 11:05:00",
+    "pred": {"10m": 0.631, "15m": 0.6037, "20m": 0.6146, "30m": 0.745},
+    "thr": {"10m": 0.6, "15m": 0.6, "20m": 0.6, "30m": 0.7},
+    "rank_score": 0.6486,
+    "entry_details": {
+      "side": "PE", "wing_k": 6, "strike": 24000.0, "expiry": "2026-08-25",
+      "entry_ts": "2026-08-12 11:05:00", "entry_premium": 74.1,
+      "entry_spot": 24296.75, "entry_i": 1
+    },
+    "note": "lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call."
+  }
+}
+```
 
-Aliases: `OI` / `OpenInterest` for oi; `Volume` for volume.  
-(Stored on the session; current one-leg models do not score oi/volume.)
+Exit (only the traded leg + `entry_details` from enter):
 
-Missing any wing / field → `400`. Response `action`: `enter` | `exit` | `hold` | `no_entry`.
+```json
+{
+  "mode": "exit",
+  "datetime": "2026-08-12 11:21:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24307.25,
+  "vix_close": 11.9,
+  "entry_details": {
+    "side": "PE", "wing_k": 6, "strike": 24000.0, "expiry": "2026-08-25",
+    "entry_ts": "2026-08-12 11:05:00", "entry_premium": 74.1,
+    "entry_spot": 24296.75, "entry_i": 1
+  },
+  "wings": [
+    {"side": "PE", "wing_k": 6, "strike": 24000.0, "option_close": 70.85}
+  ]
+}
+```
+
+```json
+// exit response (excerpt)
+{
+  "action": "exit",
+  "exit_reason": "hold_15m",
+  "exit_premium": 70.85,
+  "held_minutes": 16,
+  "premium_return_pct": -5.34,
+  "free_at": "2026-08-12 11:36:00"
+}
+```
+
+Missing any required raw wing field → `400`. Response `action`: `enter` | `exit` | `hold` | `no_entry`.
 
 **Mandatory order**
 1. `POST /models/load` with `model_upload` **before** prepare/decide.
 2. `POST /session/prepare` for that `trade_date` — **required**; fails if models not loaded or `trade_date` is outside the loaded OOT week (Mon–Fri).
-3. `POST /decide` entry — prepare mandatory; full **22 wings**.
+3. `POST /decide` entry — prepare mandatory; full **22 raw wings**.
 4. On `enter`, store **`entry_details`**. Exit: pass `entry_details` + **only the entered wing** (or `mark_option_close`); full chain not required.
 
 **Daily entry cap:** app tracks `entries_today` (max **2**). Counter resets automatically on a new `trade_date`. When cap hit → `no_entry` / `max_entries_reached`. Responses include `entries_today`, `max_entries_per_day`, `entries_remaining`.
 
-```json
-// enter response (excerpt)
-"entry_details": {
-  "side": "CE", "wing_k": 1, "strike": 24150.0, "expiry": "2026-09-01",
-  "entry_ts": "2026-08-25 09:50:00", "entry_premium": 118.38, "entry_spot": 24109.0, "entry_i": 1
-}
-
-// later exit request
-{
-  "mode": "exit",
-  "datetime": "2026-08-25 10:00:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24120.0,
-  "entry_details": { "...same object from enter..." },
-  "wings": [ ... ]
-}
-```
-
 - Entry signals only inside **09:46–14:00** (strategy lock).
-- On `enter`, treat as **lag-1 signal** → fill next minute.
+- On `enter`, treat as **lag-1 signal** → fill next minute (BT `entry_premium` is fill; API premium is signal-bar close).
+
+### Backtest parity (raw wings)
+
+Against `…tuned_dsp005_tp6_rev005_max2_cd15/trade_sheet_all_latest.csv`, multi-date check (`python _parity_multi_date.py`) matched **side / wing_k / strike / pred_p_15m** on all sampled 2026 dates (e.g. Jan–Aug including 2026-08-12 PE6 and 2026-08-19 PE10). Full table + I/O: [`API_TESTING.md`](API_TESTING.md).
 
 ## Per-minute feed archive + live parquet
 
-`POST /feed/minute` — call every minute to **store** spot + VIX + expiry + timestamp + 22 wings (with oi/volume).
+`POST /feed/minute` — call every minute to **store** spot + VIX + expiry + timestamp + 22 **raw-style** wings (option_close + oi/volume; API adds IV/greeks).
 
 Writes:
 1. **JSONL archive:** `data/live_feed/v1/nifty/one_leg_andgate_minute/{trade_date}.jsonl`
@@ -208,17 +269,36 @@ Flip to `hybrid` + set `LIVE_CUTOVER_DATE` (e.g. `"2026-12-01"`) when live saved
 
 `GET /data/source` · `POST /data/parquet/compact` · `POST /data/overlay/materialize`
 
-### Weekly train (Flask scheduler)
+### Cron jobs (APScheduler inside Flask — all default OFF)
 
-- Job: compact live parquet → materialize hybrid overlay → run a **from-raw patched** copy of  
-  `pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb`
+Timezone: **Asia/Kolkata**. Requires `apscheduler`. Jobs start only when their enable flag(s) are True. Status: `GET /data/source` → `weekly_train` / `eod_data`, and `GET /train/weekly/status`.
+
+| Job id | Flag(s) in `config.py` | Default schedule | What it does |
+|--------|------------------------|------------------|--------------|
+| `eod_data_refresh` | `EOD_PROCESSED_ENABLED` and/or `EOD_TARGET_ENABLED` | Mon–Fri **18:30** (`EOD_DATA_*`) | After raw options land: (1) append new minutes into `NIFTY_OPTION_PROCESSED_{year}`; (2) append latest day into one-leg **next_nearest** target (for `wing_winrate_*`) |
+| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:00** (`WEEKLY_TRAIN_*`) | Compact live parquet → materialize hybrid overlay → execute patched `pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb` |
+
+**Not in this API:** promoting live day parquet shards into canonical raw (`NIFTY_OPTION_*` / spot) is a **separate external cron**.
+
+#### EOD job details
+
+No HTTP trigger — Flask `BackgroundScheduler` only.
+
+After the day’s **raw** `NIFTY_OPTION_{year}.parquet` (+ spot) is updated, the job does:
+
+1. **PROCESSED** (`EOD_PROCESSED_ENABLED`, default **False**) — latest year only: if raw max `Datetime` ≤ PROCESSED max → **skip (no write)**; else append only newer minutes (same BS path as `process_nifty_option_data.ipynb`).
+2. **Target** (`EOD_TARGET_ENABLED`, default **False**) — if latest PROCESSED `TradeDate` is **already** in  
+   `target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400` → **skip (no write)**; else append that day only. Needed for `wing_winrate_*`.
+
+Idempotent: no latest data → neither step rewrites files; no duplicate bars / target rows.
+
+#### Weekly train details
+
 - From-raw policy each weekly run: rebuild **target** from raw options (`FORCE_REBUILD`),
   rebuild **combine** with raw spot + latest VIX (`COMBINE_SKIP_EXISTING=False`),
   delete/rebuild **joined cache**, then train missing OOT week(s)
-- Config: `WEEKLY_TRAIN_ENABLED` (default **False**), day/hour in `config.py`;
-  `WEEKLY_TRAIN_MODEL_GROUP` matches the aug24–nov2026 pipeline notebook output tree
+- `WEEKLY_TRAIN_MODEL_GROUP` matches the aug24–nov2026 pipeline notebook output tree
 - Manual: `POST /train/weekly` `{"execute_notebook": false}` (compact+overlay only) or `true` (also execute notebook; needs papermill/jupyter)
-- Status: `GET /train/weekly/status`
 - Validate vs pipeline outputs: `GET /train/validate` (or `python validate_train_pipeline.py`)
 - Serving note: `MODEL_DIR` still points at the prod rolling tree; promote/copy new weeks or retarget `MODEL_DIR` to serve pipeline weeks
 
@@ -248,7 +328,7 @@ POST /feed/minute
 | POST | `/feed/minute` | **archive** each minute (JSONL + live parquet) |
 | GET | `/feed/status` | feed store summary |
 | GET | `/feed/minute` | fetch one stored minute |
-| GET | `/data/source` | prediction + training data-source status |
+| GET | `/data/source` | prediction + training + EOD cron flags |
 | POST | `/data/parquet/compact` | merge day shards → year/single parquet |
 | POST | `/data/overlay/materialize` | write hybrid training overlay |
 | POST | `/train/weekly` | run weekly compact + pipeline train job |

@@ -1,0 +1,140 @@
+{
+  "input": {
+    "mode": "entry",
+    "datetime": "2026-09-04 10:00:00",
+    "expiry": "2026-09-08",
+    "spot_close": 23952.4,
+    "spot_high": 23952.7,
+    "spot_low": 23947.15,
+    "vix_close": 11.05,
+    "candidates": [
+      {
+        "wing_k": 1,
+        "pe_strike": 23900.0,
+        "ce_strike": 24000.0,
+        "pe_close": 62.25,
+        "ce_close": 96.6,
+        "pe_oi": 21704605.0,
+        "ce_oi": 21816470.0,
+        "pe_volume": 1511315.0,
+        "ce_volume": 1471925.0
+      },
+      {
+        "wing_k": 2,
+        "pe_strike": 23850.0,
+        "ce_strike": 24050.0,
+        "pe_close": 47.55,
+        "ce_close": 73.05,
+        "pe_oi": 9197045.0,
+        "ce_oi": 9863620.0,
+        "pe_volume": 420810.0,
+        "ce_volume": 585325.0
+      },
+      {
+        "wing_k": 3,
+        "pe_strike": 23800.0,
+        "ce_strike": 24100.0,
+        "pe_close": 36.15,
+        "ce_close": 54.1,
+        "pe_oi": 14018030.0,
+        "ce_oi": 14300585.0,
+        "pe_volume": 488605.0,
+        "ce_volume": 751595.0
+      },
+      {
+        "wing_k": 4,
+        "pe_strike": 23750.0,
+        "ce_strike": 24150.0,
+        "pe_close": 27.1,
+        "ce_close": 38.8,
+        "pe_oi": 5473455.0,
+        "ce_oi": 7197255.0,
+        "pe_volume": 302640.0,
+        "ce_volume": 296985.0
+      }
+    ]
+  },
+  "http": 200,
+  "output": {
+    "datetime": "2026-09-04 10:00:00",
+    "entries_remaining": 1,
+    "entries_today": 1,
+    "entry_details": {
+      "ce_strike": 24000.0,
+      "entry_ce": 96.6,
+      "entry_credit": 158.85,
+      "entry_i": 1,
+      "entry_pe": 62.25,
+      "entry_spot": 23952.4,
+      "entry_ts": "2026-09-04 10:00:00",
+      "expiry": "2026-09-08",
+      "last_p_path": null,
+      "last_path_action": null,
+      "last_path_horizon_min": null,
+      "last_path_pred_ts": null,
+      "p120": 0.772256392527344,
+      "pe_strike": 23900.0,
+      "side": "SHORT_STRANGLE",
+      "soft_exit_at": null,
+      "soft_exit_reason": null,
+      "thr_applied": 0.75,
+      "wing_k": 1
+    },
+    "feature_source": "request_raw_signals_filled+greeks_predict",
+    "greeks_filled": true,
+    "latency_ms": 143.74,
+    "max_entries_per_day": 2,
+    "mode": "entry",
+    "ok": true,
+    "oot_week": "2026-08-31",
+    "prediction_data_mode": "historical",
+    "result": {
+      "action": "enter",
+      "entry_details": {
+        "ce_strike": 24000.0,
+        "entry_ce": 96.6,
+        "entry_credit": 158.85,
+        "entry_i": 1,
+        "entry_pe": 62.25,
+        "entry_spot": 23952.4,
+        "entry_ts": "2026-09-04 10:00:00",
+        "expiry": "2026-09-08",
+        "last_p_path": null,
+        "last_path_action": null,
+        "last_path_horizon_min": null,
+        "last_path_pred_ts": null,
+        "p120": 0.772256392527344,
+        "pe_strike": 23900.0,
+        "side": "SHORT_STRANGLE",
+        "soft_exit_at": null,
+        "soft_exit_reason": null,
+        "thr_applied": 0.75,
+        "wing_k": 1
+      },
+      "n_passed": 1,
+      "p120": 0.772256392527344,
+      "reason": "enter",
+      "thr_applied": 0.75
+    },
+    "signals_filled": true,
+    "signals_meta": {
+      "missing_p120_wings": [
+        2,
+        3,
+        4
+      ],
+      "n_spot_bars": 46,
+      "scored_p120_wings": [
+        1
+      ],
+      "spot_filter_source": "nifty_spot+ring",
+      "spot_filter_wings": [
+        2,
+        3,
+        4
+      ],
+      "stripped_client_signals": true
+    },
+    "thr_applied": 0.75
+  }
+}

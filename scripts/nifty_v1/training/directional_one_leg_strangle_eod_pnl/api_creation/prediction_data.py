@@ -62,10 +62,18 @@ def is_live_hybrid() -> bool:
 
 
 def allow_joined_features(*, body_flag: bool = False) -> bool:
-    """Joined training cache is for historical replay only."""
+    """Joined cache disabled as serve path — features are always built on the fly.
+
+    Set env ALLOW_JOINED_FEATURES_OVERRIDE=1 to allow historical
+    `use_joined_features` for parity debugging only.
+    """
+    import os
+
     if is_live_hybrid():
         return False
-    return bool(body_flag)
+    if os.environ.get("ALLOW_JOINED_FEATURES_OVERRIDE", "").strip() in ("1", "true", "yes"):
+        return bool(body_flag)
+    return False
 
 
 def status() -> dict[str, Any]:
@@ -77,8 +85,9 @@ def status() -> dict[str, Any]:
         "live_parquet_dir": str(root),
         "modes": {
             "historical": (
-                "Prepare/decide use canonical raw files. "
-                "use_joined_features allowed for backtest replay."
+                "Prepare/decide use canonical raw; /decide always builds entry "
+                "features on the fly (joined cache not used unless "
+                "ALLOW_JOINED_FEATURES_OVERRIDE=1)."
             ),
             "live_hybrid": (
                 "Same-day spot/VIX/options from live day parquet (/feed/minute); "

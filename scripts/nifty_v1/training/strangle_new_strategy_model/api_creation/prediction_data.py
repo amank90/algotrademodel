@@ -40,8 +40,14 @@ def status() -> dict[str, Any]:
         "write_live_parquet_on_feed": bool(WRITE_LIVE_PARQUET_ON_FEED),
         "live_parquet_dir": str(LIVE_PARQUET_DIR),
         "modes": {
-            "historical": "Prepare from canonical raw; decide may use scored-book features.",
-            "live_hybrid": "Priors from historical; same-day bars from /feed/minute live parquet.",
+            "historical": (
+                "Prepare from canonical raw; entry features built on the fly from "
+                "PROCESSED + spot/VIX (predict_entry). Path p_path may use scored book."
+            ),
+            "live_hybrid": (
+                "Priors from historical; same-day bars from /feed/minute; "
+                "entry features built on the fly."
+            ),
         },
     }
 

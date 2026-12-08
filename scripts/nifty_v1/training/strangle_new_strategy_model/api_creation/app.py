@@ -22,6 +22,11 @@ from flask import Flask, jsonify, request
 
 from config import (
     API_PORT,
+    EOD_DATA_DAY_OF_WEEK,
+    EOD_DATA_HOUR,
+    EOD_DATA_MINUTE,
+    EOD_TARGET_WINRATE_ENABLED,
+    EOD_THR_CALIBRATION_ENABLED,
     ENTRY_MODEL_DIR,
     PATH_MODEL_DIR,
     STRATEGY,
@@ -332,7 +337,11 @@ def feed_get():
 @app.post("/decide")
 def decide_route():
     """
-    Entry: candidates[] (or use_scored_book=true) with wing_k/pe/ce strikes+closes + features or p120.
+    Entry: candidates[] with wing_k + raw pe/ce strikes+closes (+ oi/volume).
+    Do **not** send pe_IV/ce_IV/vegas/gammas or p120 / broke_* / mins_*.
+    All ~114 entry features are built **on the fly** from PROCESSED + spot/VIX
+    (same math as combine_lean) → predict_entry → p120 — historical and live.
+    Optional use_scored_book=true still overlays scored p120 for replay.
     Exit/auto with open trade: pe_close + ce_close.
     Path score: omit p_path to use scored_book warmed at /session/prepare (historical),
     or pass path_features (predict_path) / p_path (override).
@@ -419,6 +428,56 @@ def decide_route():
     if not candidates and body.get("wing_k") is not None and mode in ("entry", "auto"):
         candidates = [body]
 
+    # Built-in: strip client p120 + trend filters; fill from scored book / spot SR
+    signals_meta: dict = {}
+    greek_enriched = False
+    if candidates and mode in ("entry", "auto") and STATE.open_trade is None and not want_scored:
+        try:
+            from feature_builder import build_candidate_features
+            from option_greeks import strip_pair_client_greeks
+
+            candidates = [strip_pair_client_greeks(c) for c in candidates]
+            spot_px = float(body.get("spot_close") or STATE.latest_spot() or np.nan)
+            built, signals_meta = build_candidate_features(
+                candidates,
+                datetime=ts,
+                expiry=str(body.get("expiry")),
+                spot_close=spot_px if np.isfinite(spot_px) else None,
+            )
+            if built:
+                for row in built:
+                    try:
+                        row["p120"] = float(STORE.predict_entry(row))
+                    except Exception as e:
+                        signals_meta.setdefault("predict_errors", []).append(str(e))
+                candidates = built
+                feature_source = "onthefly_processed"
+            else:
+                # last-resort: greek enrich only (incomplete features)
+                from option_greeks import enrich_strangle_candidates
+
+                candidates = enrich_strangle_candidates(
+                    candidates,
+                    datetime=ts,
+                    expiry=str(body.get("expiry")),
+                    spot_close=spot_px if np.isfinite(spot_px) else None,
+                    prefer_processed=not is_live_hybrid(),
+                )
+                for c in candidates:
+                    try:
+                        c["p120"] = float(STORE.predict_entry(c))
+                    except Exception:
+                        pass
+                greek_enriched = True
+                feature_source = "onthefly_greeks_fallback"
+                signals_meta = {
+                    **(signals_meta or {}),
+                    "fallback": "greeks_only",
+                    "note": (signals_meta or {}).get("note"),
+                }
+        except Exception as e:
+            return _err(f"built-in entry signal enrich failed: {e}", 400, t0)
+
     try:
         if mode == "exit":
             if body.get("entry_details"):
@@ -468,6 +527,9 @@ def decide_route():
         "oot_week": STORE.active_week(),
         "thr_applied": THR.thr_for_week(STORE.active_week() or ""),
         "feature_source": feature_source,
+        "greeks_filled": greek_enriched,
+        "signals_filled": bool(signals_meta),
+        "signals_meta": signals_meta or None,
         "entries_today": entries["entries_today"],
         "max_entries_per_day": entries["max_entries_per_day"],
         "entries_remaining": entries["entries_remaining"],
@@ -506,6 +568,14 @@ def data_source():
                 "day_of_week": WEEKLY_TRAIN_DAY_OF_WEEK,
                 "hour": WEEKLY_TRAIN_HOUR,
                 "minute": WEEKLY_TRAIN_MINUTE,
+            },
+            "eod_data": {
+                "target_winrate_enabled": EOD_TARGET_WINRATE_ENABLED,
+                "thr_calibration_enabled": EOD_THR_CALIBRATION_ENABLED,
+                "day_of_week": EOD_DATA_DAY_OF_WEEK,
+                "hour": EOD_DATA_HOUR,
+                "minute": EOD_DATA_MINUTE,
+                "scheduler": "apscheduler_cron",
             },
         }
     )
@@ -562,6 +632,96 @@ def train_weekly_run():
     return _ok(result, status=status, t0=t0)
 
 
+# Optional APScheduler (weekly train + EOD). Soft-fail if package missing.
+_scheduler = None
+try:
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    _scheduler = BackgroundScheduler(timezone="Asia/Kolkata")
+except Exception:
+    BackgroundScheduler = None  # type: ignore
+    _scheduler = None
+
+
+def _start_weekly_scheduler() -> None:
+    """Register weekly train cron when WEEKLY_TRAIN_ENABLED (default OFF)."""
+    global _scheduler
+    if not WEEKLY_TRAIN_ENABLED:
+        print(
+            "Weekly train scheduler: disabled "
+            f"(WEEKLY_TRAIN_ENABLED=False; would be "
+            f"{WEEKLY_TRAIN_DAY_OF_WEEK} "
+            f"{WEEKLY_TRAIN_HOUR:02d}:{WEEKLY_TRAIN_MINUTE:02d} Asia/Kolkata)"
+        )
+        return
+    if _scheduler is None:
+        print("Weekly train scheduler: APScheduler not installed")
+        return
+    from weekly_train_job import run_weekly_train
+
+    try:
+        _scheduler.remove_job("weekly_train")
+    except Exception:
+        pass
+    _scheduler.add_job(
+        lambda: run_weekly_train(execute_notebook=True),
+        trigger="cron",
+        day_of_week=WEEKLY_TRAIN_DAY_OF_WEEK,
+        hour=int(WEEKLY_TRAIN_HOUR),
+        minute=int(WEEKLY_TRAIN_MINUTE),
+        id="weekly_train",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    if not _scheduler.running:
+        _scheduler.start()
+    print(
+        f"Weekly train scheduler: every {WEEKLY_TRAIN_DAY_OF_WEEK} "
+        f"{WEEKLY_TRAIN_HOUR:02d}:{WEEKLY_TRAIN_MINUTE:02d} Asia/Kolkata"
+    )
+
+
+def _start_eod_data_scheduler() -> None:
+    """Register EOD target/winrate + thr calibration cron when either flag is on."""
+    global _scheduler
+    either = EOD_TARGET_WINRATE_ENABLED or EOD_THR_CALIBRATION_ENABLED
+    if not either:
+        print(
+            "EOD data scheduler: disabled "
+            "(EOD_TARGET_WINRATE_ENABLED=False, EOD_THR_CALIBRATION_ENABLED=False)"
+        )
+        return
+    if _scheduler is None:
+        print("EOD data scheduler: APScheduler not installed")
+        return
+    from eod_data_jobs import run_eod_data_refresh
+
+    try:
+        _scheduler.remove_job("eod_data_refresh")
+    except Exception:
+        pass
+    _scheduler.add_job(
+        run_eod_data_refresh,
+        trigger="cron",
+        day_of_week=EOD_DATA_DAY_OF_WEEK,
+        hour=int(EOD_DATA_HOUR),
+        minute=int(EOD_DATA_MINUTE),
+        id="eod_data_refresh",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    if not _scheduler.running:
+        _scheduler.start()
+    print(
+        f"EOD data scheduler: {EOD_DATA_DAY_OF_WEEK} "
+        f"{EOD_DATA_HOUR:02d}:{EOD_DATA_MINUTE:02d} Asia/Kolkata "
+        f"(target_winrate={EOD_TARGET_WINRATE_ENABLED}, "
+        f"thr_calibration={EOD_THR_CALIBRATION_ENABLED})"
+    )
+
+
 if __name__ == "__main__":
     try:
         info = STORE.load_week()
@@ -569,8 +729,6 @@ if __name__ == "__main__":
         print("Preloaded:", info.get("oot_week"), "entry+path")
     except Exception as e:
         print("Preload skipped:", e)
-    print(
-        f"Weekly train scheduler: {'enabled' if WEEKLY_TRAIN_ENABLED else 'disabled'} "
-        f"({WEEKLY_TRAIN_DAY_OF_WEEK} {WEEKLY_TRAIN_HOUR:02d}:{WEEKLY_TRAIN_MINUTE:02d})"
-    )
+    _start_weekly_scheduler()
+    _start_eod_data_scheduler()
     app.run(host="0.0.0.0", port=int(API_PORT), threaded=True)

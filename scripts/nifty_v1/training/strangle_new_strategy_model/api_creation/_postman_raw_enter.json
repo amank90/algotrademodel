@@ -1,0 +1,55 @@
+{
+  "mode": "entry",
+  "datetime": "2026-09-04 10:00:00",
+  "expiry": "2026-09-08",
+  "spot_close": 23952.4,
+  "spot_high": 23952.7,
+  "spot_low": 23947.15,
+  "vix_close": 11.05,
+  "candidates": [
+    {
+      "wing_k": 1,
+      "pe_strike": 23900.0,
+      "ce_strike": 24000.0,
+      "pe_close": 62.25,
+      "ce_close": 96.6,
+      "pe_oi": 21704605.0,
+      "ce_oi": 21816470.0,
+      "pe_volume": 1511315.0,
+      "ce_volume": 1471925.0
+    },
+    {
+      "wing_k": 2,
+      "pe_strike": 23850.0,
+      "ce_strike": 24050.0,
+      "pe_close": 47.55,
+      "ce_close": 73.05,
+      "pe_oi": 9197045.0,
+      "ce_oi": 9863620.0,
+      "pe_volume": 420810.0,
+      "ce_volume": 585325.0
+    },
+    {
+      "wing_k": 3,
+      "pe_strike": 23800.0,
+      "ce_strike": 24100.0,
+      "pe_close": 36.15,
+      "ce_close": 54.1,
+      "pe_oi": 14018030.0,
+      "ce_oi": 14300585.0,
+      "pe_volume": 488605.0,
+      "ce_volume": 751595.0
+    },
+    {
+      "wing_k": 4,
+      "pe_strike": 23750.0,
+      "ce_strike": 24150.0,
+      "pe_close": 27.1,
+      "ce_close": 38.8,
+      "pe_oi": 5473455.0,
+      "ce_oi": 7197255.0,
+      "pe_volume": 302640.0,
+      "ce_volume": 296985.0
+    }
+  ]
+}

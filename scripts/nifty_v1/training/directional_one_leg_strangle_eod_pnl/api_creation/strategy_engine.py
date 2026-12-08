@@ -72,6 +72,38 @@ def apply_entry_details(state: SessionState, ed: dict[str, Any] | None) -> OpenT
     return tr
 
 
+def filter_exact_atm_wings(
+    rows: list[dict[str, Any]],
+    spot: float,
+) -> list[dict[str, Any]]:
+    """
+    Keep only legs whose strike matches ATM±wing_k×step (same as target labeling).
+
+    Drops nearest-strike substitutes — those are not real wing_k contracts in BT/target,
+    and they can steal the andgate (e.g. fake PE9 beating real PE8).
+    """
+    from feature_builder import wing_strike
+
+    if not np.isfinite(spot) or spot <= 0:
+        return list(rows)
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            side = str(r["side"]).upper()
+            wing_k = int(r["wing_k"])
+            strike = float(r["strike"])
+            px = float(r.get("option_close", np.nan))
+        except Exception:
+            continue
+        if not (np.isfinite(px) and px > 0):
+            continue
+        expected = float(wing_strike(float(spot), side, wing_k))
+        if abs(strike - expected) > 0.51:
+            continue
+        out.append(r)
+    return out
+
+
 def score_candidates(
     store: ModelStore,
     feature_rows: list[dict[str, Any]],
@@ -242,7 +274,9 @@ def evaluate_entry(
         }
 
     week = monday or store.active_week()
-    scored = score_candidates(store, scored_rows, monday=week)
+    spot = float(state.latest_spot())
+    candidates = filter_exact_atm_wings(scored_rows, spot)
+    scored = score_candidates(store, candidates, monday=week)
     best = andgate_select(scored)
     if best is None:
         return {
@@ -250,6 +284,8 @@ def evaluate_entry(
             "reason": "andgate_not_met",
             "week": week,
             "n_candidates": len(scored),
+            "n_wings_in": len(scored_rows),
+            "n_exact_atm_wings": len(candidates),
             "entries_today": int(state.n_entries_today),
             "max_entries_per_day": max_e,
             "entries_remaining": max(0, max_e - int(state.n_entries_today)),

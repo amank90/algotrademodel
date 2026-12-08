@@ -163,8 +163,8 @@ def evaluate_entry(
 ) -> dict[str, Any]:
     """
     candidates: each must include wing_k, pe_strike, ce_strike, pe_close, ce_close,
-    spot_close, and either p120 or enough features for store.predict_entry.
-    Filter flags / sr cols optional for trend filters.
+    spot_close. p120 + trend filters are filled by /decide (entry_signals) before
+    this runs; predict_entry is used only when p120 is still missing.
     """
     if not store.loaded or store.active is None:
         raise RuntimeError("models not loaded; POST /models/load first")

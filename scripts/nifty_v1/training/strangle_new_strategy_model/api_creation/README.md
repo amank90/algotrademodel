@@ -72,9 +72,86 @@ POST /feed/minute
 }
 ```
 
-### 4) Decide
+### 4) Decide — **raw option legs only**
 
-**Historical entry from scored book** (needs premiums on the request):
+Candidates = raw option tape: strikes + premiums + OI/volume (+ spot/VIX on the body).
+
+**Do not send (API strips / ignores and fills itself):**
+- Greeks: `pe_IV` / `ce_IV` / vegas / gammas / `abs_delta_sum`
+- Entry signals: `p120`, `broke_sess_high/low`, `broke_roll15_high/low`, `mins_below_support_15`, `mins_above_resist_15`
+
+| Built-in field | API source |
+|----------------|------------|
+| Entry features (all ~114) | **On the fly** from PROCESSED + spot/VIX (`feature_builder.py`, same math as combine_lean) |
+| `p120` | `predict_entry` on those live-built features |
+| Fallback | Greek enrich only if tape/build fails |
+
+Canonical raw body: **`_postman_raw_enter.json`** (wings 1..4).
+
+**Input (raw entry)**
+
+```json
+POST /decide
+{
+  "mode": "entry",
+  "datetime": "2026-09-04 10:00:00",
+  "expiry": "2026-09-08",
+  "spot_close": 23952.4,
+  "spot_high": 23952.7,
+  "spot_low": 23947.15,
+  "vix_close": 11.05,
+  "candidates": [
+    {
+      "wing_k": 1,
+      "pe_strike": 23900.0,
+      "ce_strike": 24000.0,
+      "pe_close": 62.25,
+      "ce_close": 96.6,
+      "pe_oi": 21704605.0,
+      "ce_oi": 21816470.0,
+      "pe_volume": 1511315.0,
+      "ce_volume": 1471925.0
+    }
+  ]
+}
+```
+
+**Output (enter excerpt — live)**
+
+```json
+{
+  "ok": true,
+  "feature_source": "request_raw_signals_filled+greeks_predict",
+  "greeks_filled": true,
+  "signals_filled": true,
+  "thr_applied": 0.75,
+  "entries_today": 1,
+  "result": {
+    "action": "enter",
+    "n_passed": 1,
+    "p120": 0.772256392527344,
+    "thr_applied": 0.75,
+    "entry_details": {
+      "side": "SHORT_STRANGLE",
+      "wing_k": 1,
+      "pe_strike": 23900.0,
+      "ce_strike": 24000.0,
+      "entry_pe": 62.25,
+      "entry_ce": 96.6,
+      "entry_credit": 158.85,
+      "entry_spot": 23952.4,
+      "entry_ts": "2026-09-04 10:00:00",
+      "expiry": "2026-09-08",
+      "p120": 0.772256392527344,
+      "thr_applied": 0.75
+    }
+  }
+}
+```
+
+Response also includes `signals_meta` (which wings got scored `p120` vs spot filters / predict).
+
+**Historical scored book** (still needs raw premiums on the request):
 
 ```json
 POST /decide
@@ -89,37 +166,8 @@ POST /decide
 }
 ```
 
-**Live / custom candidates** (features or precomputed `p120`):
-
-```json
-POST /decide
-{
-  "mode": "entry",
-  "datetime": "2026-08-12 10:00:00",
-  "expiry": "2026-08-25",
-  "candidates": [
-    {
-      "wing_k": 1,
-      "pe_strike": 24250,
-      "ce_strike": 24350,
-      "pe_close": 90,
-      "ce_close": 88,
-      "spot_close": 24300,
-      "p120": 0.81,
-      "broke_sess_high": 0,
-      "broke_sess_low": 0,
-      "broke_roll15_high": 0,
-      "broke_roll15_low": 0,
-      "mins_below_support_15": 0,
-      "mins_above_resist_15": 0
-    }
-  ]
-}
-```
-
 **Exit / SL / path** (open trade or `entry_details`).  
-Historical: **omit `p_path`** — prepare already warmed scored path probs (`source=scored_book`).  
-Optional overrides: `path_features` (live predict) or `p_path` (force score).
+Historical: **omit `p_path`** — prepare already warmed scored path probs (`source=scored_book`).
 
 ```json
 POST /decide
@@ -146,27 +194,48 @@ POST /decide
 | GET | `/feed/status` | feed archive status |
 | POST | `/decide` | enter / exit / auto |
 | POST | `/trade/force_flat` | clear open trade |
-| GET | `/data/source` | prediction + thr + scored book |
+| GET | `/data/source` | prediction + thr + scored book + EOD cron flags |
 | GET | `/train/validate` | entry+path layout + nested thr checks |
 | GET | `/train/validate_thr` | week60 thr formula vs parquet / API |
 | POST | `/train/weekly` | dry-run (default) or execute rolling train nb |
 | GET | `/train/weekly/status` | last weekly job |
 
-## Weekly training + thr fine-tune
+## Cron jobs (APScheduler inside Flask — all default OFF)
+
+Timezone: **Asia/Kolkata**. Requires `apscheduler`. Schedulers start only when their enable flag(s) are True. Status: `GET /data/source` → `weekly_train` / `eod_data`, and `GET /train/weekly/status`.
+
+| Job id | Flag(s) in `config.py` | Default schedule | What it does |
+|--------|------------------------|------------------|--------------|
+| `eod_data_refresh` | `EOD_TARGET_WINRATE_ENABLED` and/or `EOD_THR_CALIBRATION_ENABLED` | Mon–Fri **18:30** (`EOD_DATA_*`) | After raw (+ PROCESSED) land: (1) append latest day into strangle **target** + rebuild `strangle_wing_winrate_120m.parquet`; (2) week60 **thr** calibrate → `thr_week_lb60d_a070_floor075.parquet` (skip if that `oot_monday` already present) + reload `ThrStore` |
+| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:00** (`WEEKLY_TRAIN_*`) | Run `weekly_train_job.run_weekly_train(execute_notebook=True)` — patch + execute rolling entry120+path notebook for latest OOT Monday |
+
+### EOD job details
+
+No HTTP trigger for the cron itself. After the day’s **raw** options are updated (and PROCESSED is available):
+
+1. **Target + winrate** (`EOD_TARGET_WINRATE_ENABLED`, default **False**)  
+   - Label latest PROCESSED day into  
+     `target_variable_strangle_pnl_90_120_hourly_1515_0930_1430`  
+     (skip if `TradeDate` already present — no duplicates).  
+   - Rebuild `strangle_wing_winrate_120m.parquet` from `return_120m_pct > 0`  
+     (prior sessions only: `shift(1)` + rolling 3d/7d).
+
+2. **Calibrated probability threshold** (`EOD_THR_CALIBRATION_ENABLED`, default **False**)  
+   - Leak-safe week60 fit on scored candidates (`TradeDate ∈ [mon−60d, mon)`):  
+     grid thr 0.55…0.85 maximizing sum `return_120m_pct` (wings 1–4 + trend filters).  
+   - `thr_applied = clip(0.72 + 0.70·(thr_raw − 0.72), 0.75, 0.90)`  
+   - Writes `thr_week_lb60d_a070_floor075.parquet` + `thr_raw_week_lb60d.parquet`  
+     only if that `oot_monday` is not already calibrated; reloads `ThrStore`.
+
+### Weekly train + thr fine-tune (manual or cron)
 
 **Models (rolling 6m):** notebook  
 `training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb`  
 writes one OOT-Monday folder under entry `…_y120_rolling_6m` and path `…_y_exit_rolling_6m`.  
-API dry-run: `POST /train/weekly {"execute_notebook": false}` patches `OOT_FIRST_MONDAY` / `DATA_THROUGH` into a copy (no papermill params tag).
+Manual: `POST /train/weekly {"execute_notebook": false}` patches `OOT_FIRST_MONDAY` / `DATA_THROUGH` into a copy (dry-run); `true` executes (needs papermill/jupyter).
 
-**Entry probability thr (not the model’s `chosen_threshold.json`):** leak-safe **week lookback 60d**:
-
-1. For each OOT Monday `mon`, fit `thr_raw` on candidate trades with `TradeDate ∈ [mon−60d, mon)` by grid-searching thr (0.55…0.85) to **max sum_ret** (fixed path/SL stack). No same-week peek.
-2. Shrink toward base and clip:  
-   `thr_applied = clip(0.72 + 0.70·(thr_raw − 0.72), 0.75, 0.90)`
-3. API loads `thr_week_lb60d_a070_floor075.parquet` and uses **one flat thr per week** for all wings (`p120 ≥ thr_applied`).
-
-Most weeks sit at the **0.75 floor**; only when lookback raw is high does thr rise (max ≈ 0.811 historically).
+**Entry probability thr** uses the same week60 shrink/floor as the EOD thr pipeline.  
+API serves **one flat thr per week** from `thr_week_lb60d_a070_floor075.parquet` (`p120 ≥ thr_applied`).
 
 Validate without retraining:
 
@@ -178,9 +247,8 @@ python validate_thr_pipeline.py
 ## Notes
 
 - Folder name says *month_adaptive*; **locked thr is week60**. See `backtest/docs/backtest_strangle_month_adaptive_5m_sl.md`.
-- Full on-the-fly build of ~114 entry / ~237 path features is **not** inlined yet — live clients should send feature rows (or `p120` / `path_features`) plus PE/CE marks. Historical replay uses the scored book for entry `p120` + path `p_path` (warmed at prepare).
-- Promoting live day parquet into canonical raw is a **separate cron** (same pattern as one-leg API).
-- Live **re-fit** of `thr_raw` for a brand-new week still needs scored entries + path exits for the prior 60d (backtest thr job); until then missing weeks fall back to `thr_floor`.
+- Entry legs are **raw** (price/OI/volume). Pre-built entry features come from **PROCESSED combine** (`feature_cache.combine_feature_row` → `predict_entry`). Path exit still uses scored path / `path_features` (omit client `p_path` for historical).
+- Missing thr weeks fall back to `thr_floor` until EOD thr calibration (or backtest thr artifacts) catch up.
 
 ## Smoke / scenarios
 

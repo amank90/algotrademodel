@@ -380,3 +380,51 @@ def build_candidate_features(
             row.setdefault(c, float("nan"))
         rows.append(row)
     return rows
+
+
+def align_onthefly_to_joined(
+    onthefly_rows: list[dict[str, Any]],
+    joined_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Historical BT parity helper.
+
+    Joined/combine may omit some wings and leave lag features as NaN. Onthefly can
+    fill those and score extra exact-ATM wings, which changes andgate winners.
+    Restrict to the joined wing set and overwrite FEATURE_COLS from joined (finite
+    values + NaN masks) so model inputs match the training distribution. Tiny
+    onthefly float drift (credit lags / vwap) is enough to flip andgate winners.
+    Live hybrid should not call this.
+    """
+    if not joined_rows:
+        return list(onthefly_rows)
+    by_j: dict[tuple[str, int], dict[str, Any]] = {}
+    for j in joined_rows:
+        try:
+            key = (str(j["side"]).upper(), int(j["wing_k"]))
+        except Exception:
+            continue
+        by_j[key] = j
+    out: list[dict[str, Any]] = []
+    for r in onthefly_rows:
+        try:
+            key = (str(r["side"]).upper(), int(r["wing_k"]))
+        except Exception:
+            continue
+        j = by_j.get(key)
+        if j is None:
+            continue
+        row = dict(r)
+        for c in FEATURE_COLS:
+            jv = j.get(c)
+            if jv is None:
+                row[c] = float("nan")
+                continue
+            try:
+                fv = float(jv)
+            except Exception:
+                row[c] = float("nan")
+                continue
+            row[c] = fv if np.isfinite(fv) else float("nan")
+        out.append(row)
+    return out

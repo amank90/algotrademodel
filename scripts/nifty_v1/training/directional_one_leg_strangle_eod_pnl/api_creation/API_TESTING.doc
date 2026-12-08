@@ -12,6 +12,16 @@
 <p>All <code>/decide</code> bodies below are <b>full JSON</b> (22 wings where required). Matching fixtures also live next to this file as <code>_postman_*.json</code>.</p>
 <p>Each step shows <b>Input</b> then the captured live <b>Output</b> immediately below (from <code>_api_scenario_outputs.json</code>).</p>
 <p>&nbsp;</p>
+<h3>Wing wire format (raw options — no client greeks)</h3>
+<p>&nbsp;</p>
+<p>Entry / feed wings must look like the raw option tape (price + OI + volume). <b>Do not pass IV/delta/vega/gamma</b> — the API strips any client greeks and fills them from:</p>
+<p>&nbsp;</p>
+<li><b><code>historical</code>:</b> <code>NIFTY_OPTION_PROCESSED_*</code> at that minute (fallback: Black–Scholes compute)</li>
+<li><b><code>live_hybrid</code>:</b> Black–Scholes compute on the fly from <code>spot_close</code> + <code>option_close</code></li>
+<p>&nbsp;</p>
+<p>Required per wing: <code>side</code>, <code>wing_k</code>, <code>strike</code> (or <code>StrikePrice</code>), <code>option_close</code> (or <code>Close</code>), <code>oi</code> / <code>OpenInterest</code>, <code>volume</code> / <code>Volume</code>.</p>
+<p>Canonical full entry body: <code>_postman_real_enter.json</code> (CE+PE <code>wing_k</code> 0..10 = <b>22 wings</b>).</p>
+<p>&nbsp;</p>
 <p>---</p>
 <p>&nbsp;</p>
 <h2>0) Start server</h2>
@@ -214,10 +224,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 255.6,
-      &quot;iv&quot;: 0.11465271208873792,
-      &quot;abs_delta&quot;: 0.5676755992671482,
-      &quot;vega&quot;: 1815.0043449291543,
-      &quot;gamma&quot;: 0.0007429149223846478,
       &quot;oi&quot;: 1181830.0,
       &quot;volume&quot;: 21905.0
     },
@@ -226,10 +232,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 225.6,
-      &quot;iv&quot;: 0.11297675785382691,
-      &quot;abs_delta&quot;: 0.5306500616134439,
-      &quot;vega&quot;: 1836.127917713211,
-      &quot;gamma&quot;: 0.0007627102302540105,
       &quot;oi&quot;: 211120.0,
       &quot;volume&quot;: 8645.0
     },
@@ -238,10 +240,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 198.0,
-      &quot;iv&quot;: 0.11159817791854039,
-      &quot;abs_delta&quot;: 0.4923579603476314,
-      &quot;vega&quot;: 1841.22771254778,
-      &quot;gamma&quot;: 0.0007742766174953819,
       &quot;oi&quot;: 1619345.0,
       &quot;volume&quot;: 32175.0
     },
@@ -250,10 +248,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 173.8,
-      &quot;iv&quot;: 0.11102468185438646,
-      &quot;abs_delta&quot;: 0.4536625239603991,
-      &quot;vega&quot;: 1829.1292932932943,
-      &quot;gamma&quot;: 0.0007731621992088347,
       &quot;oi&quot;: 290355.0,
       &quot;volume&quot;: 11570.0
     },
@@ -262,10 +256,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 151.65,
-      &quot;iv&quot;: 0.11051731619590953,
-      &quot;abs_delta&quot;: 0.41514144814718024,
-      &quot;vega&quot;: 1799.7459690393566,
-      &quot;gamma&quot;: 0.0007642344743668849,
       &quot;oi&quot;: 6852625.0,
       &quot;volume&quot;: 67600.0
     },
@@ -274,10 +264,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 130.05,
-      &quot;iv&quot;: 0.10923081452638286,
-      &quot;abs_delta&quot;: 0.3762484326589274,
-      &quot;vega&quot;: 1752.237700576846,
-      &quot;gamma&quot;: 0.0007528242379010807,
       &quot;oi&quot;: 442780.0,
       &quot;volume&quot;: 11765.0
     },
@@ -286,10 +272,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 111.7,
-      &quot;iv&quot;: 0.10869422211888256,
-      &quot;abs_delta&quot;: 0.3388764067829384,
-      &quot;vega&quot;: 1689.2469496454912,
-      &quot;gamma&quot;: 0.0007293440253676371,
       &quot;oi&quot;: 2908685.0,
       &quot;volume&quot;: 17420.0
     },
@@ -298,10 +280,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
       &quot;option_close&quot;: 94.95,
-      &quot;iv&quot;: 0.10800111448371548,
-      &quot;abs_delta&quot;: 0.30247855801561957,
-      &quot;vega&quot;: 1610.9500736279438,
-      &quot;gamma&quot;: 0.0007000024967602826,
       &quot;oi&quot;: 724165.0,
       &quot;volume&quot;: 8385.0
     },
@@ -310,10 +288,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
       &quot;option_close&quot;: 80.15,
-      &quot;iv&quot;: 0.10739686740727103,
-      &quot;abs_delta&quot;: 0.2677538156120406,
-      &quot;vega&quot;: 1519.9102125828763,
-      &quot;gamma&quot;: 0.0006641590033806314,
       &quot;oi&quot;: 1978535.0,
       &quot;volume&quot;: 22880.0
     },
@@ -322,10 +296,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
       &quot;option_close&quot;: 67.25,
-      &quot;iv&quot;: 0.10691924753645306,
-      &quot;abs_delta&quot;: 0.23513765124832026,
-      &quot;vega&quot;: 1418.9988097785854,
-      &quot;gamma&quot;: 0.0006228333837443471,
       &quot;oi&quot;: 342160.0,
       &quot;volume&quot;: 12220.0
     },
@@ -334,10 +304,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
       &quot;option_close&quot;: 56.15,
-      &quot;iv&quot;: 0.10659524966208812,
-      &quot;abs_delta&quot;: 0.20498673838399967,
-      &quot;vega&quot;: 1311.5075325865755,
-      &quot;gamma&quot;: 0.0005774025310424883,
       &quot;oi&quot;: 2845375.0,
       &quot;volume&quot;: 30615.0
     },
@@ -346,10 +312,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 165.3,
-      &quot;iv&quot;: 0.11134840606287863,
-      &quot;abs_delta&quot;: 0.4305866376149058,
-      &quot;vega&quot;: 1813.6192349232247,
-      &quot;gamma&quot;: 0.0007643774277447149,
       &quot;oi&quot;: 2160275.0,
       &quot;volume&quot;: 38350.0
     },
@@ -358,10 +320,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 146.15,
-      &quot;iv&quot;: 0.11234338976938965,
-      &quot;abs_delta&quot;: 0.39357175701478553,
-      &quot;vega&quot;: 1775.638724435722,
-      &quot;gamma&quot;: 0.00074174192857326,
       &quot;oi&quot;: 311675.0,
       &quot;volume&quot;: 5200.0
     },
@@ -370,10 +328,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 128.35,
-      &quot;iv&quot;: 0.11309496062508753,
-      &quot;abs_delta&quot;: 0.3577692933533563,
-      &quot;vega&quot;: 1723.2503932826417,
-      &quot;gamma&quot;: 0.0007150738192638968,
       &quot;oi&quot;: 2729155.0,
       &quot;volume&quot;: 35490.0
     },
@@ -382,10 +336,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 112.0,
-      &quot;iv&quot;: 0.11368883030920435,
-      &quot;abs_delta&quot;: 0.32333589085941283,
-      &quot;vega&quot;: 1657.905514380628,
-      &quot;gamma&quot;: 0.0006843648933059907,
       &quot;oi&quot;: 265070.0,
       &quot;volume&quot;: 4095.0
     },
@@ -394,10 +344,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 98.5,
-      &quot;iv&quot;: 0.11504345941557922,
-      &quot;abs_delta&quot;: 0.29182135684875066,
-      &quot;vega&quot;: 1584.7470702813057,
-      &quot;gamma&quot;: 0.0006464631439212702,
       &quot;oi&quot;: 2345200.0,
       &quot;volume&quot;: 30680.0
     },
@@ -406,10 +352,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 86.1,
-      &quot;iv&quot;: 0.11618094075274565,
-      &quot;abs_delta&quot;: 0.26205916672218454,
-      &quot;vega&quot;: 1503.3939889987223,
-      &quot;gamma&quot;: 0.000607272571357139,
       &quot;oi&quot;: 230230.0,
       &quot;volume&quot;: 5915.0
     },
@@ -418,10 +360,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 74.1,
-      &quot;iv&quot;: 0.1166461853812118,
-      &quot;abs_delta&quot;: 0.23316403345529357,
-      &quot;vega&quot;: 1412.3914839068025,
-      &quot;gamma&quot;: 0.0005682380280536534,
       &quot;oi&quot;: 8965125.0,
       &quot;volume&quot;: 53040.0
     },
@@ -430,10 +368,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 65.05,
-      &quot;iv&quot;: 0.11830994413815106,
-      &quot;abs_delta&quot;: 0.20859163739733555,
-      &quot;vega&quot;: 1325.1132278704595,
-      &quot;gamma&quot;: 0.0005256267815372187,
       &quot;oi&quot;: 233415.0,
       &quot;volume&quot;: 4810.0
     },
@@ -442,10 +376,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 55.6,
-      &quot;iv&quot;: 0.11880475617715013,
-      &quot;abs_delta&quot;: 0.18389505128663286,
-      &quot;vega&quot;: 1227.5955112716915,
-      &quot;gamma&quot;: 0.0004849167765002625,
       &quot;oi&quot;: 878670.0,
       &quot;volume&quot;: 10530.0
     },
@@ -454,10 +384,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 47.85,
-      &quot;iv&quot;: 0.11978275551647583,
-      &quot;abs_delta&quot;: 0.16219497185962217,
-      &quot;vega&quot;: 1133.1868226020254,
-      &quot;gamma&quot;: 0.0004439693215538756,
       &quot;oi&quot;: 394355.0,
       &quot;volume&quot;: 5395.0
     },
@@ -466,10 +392,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 41.75,
-      &quot;iv&quot;: 0.12142262908403122,
-      &quot;abs_delta&quot;: 0.14378918001367913,
-      &quot;vega&quot;: 1046.1891065813033,
-      &quot;gamma&quot;: 0.000404348937823229,
       &quot;oi&quot;: 2012595.0,
       &quot;volume&quot;: 57200.0
     }
@@ -598,10 +520,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 243.85,
-      &quot;iv&quot;: 0.11128362027225265,
-      &quot;abs_delta&quot;: 0.5631795847778766,
-      &quot;vega&quot;: 1810.2632965035048,
-      &quot;gamma&quot;: 0.0007703051914180399,
       &quot;oi&quot;: 1573715.0,
       &quot;volume&quot;: 7410.0
     },
@@ -610,10 +528,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 215.2,
-      &quot;iv&quot;: 0.11020678006532554,
-      &quot;abs_delta&quot;: 0.5246403251911955,
-      &quot;vega&quot;: 1829.8035819116574,
-      &quot;gamma&quot;: 0.0007862279596674241,
       &quot;oi&quot;: 337155.0,
       &quot;volume&quot;: 715.0
     },
@@ -622,10 +536,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 189.3,
-      &quot;iv&quot;: 0.1095772660154901,
-      &quot;abs_delta&quot;: 0.4852802769944634,
-      &quot;vega&quot;: 1832.0534906756454,
-      &quot;gamma&quot;: 0.0007917170787377237,
       &quot;oi&quot;: 2049320.0,
       &quot;volume&quot;: 19565.0
     },
@@ -634,10 +544,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 164.8,
-      &quot;iv&quot;: 0.10863492254866176,
-      &quot;abs_delta&quot;: 0.4455143140131051,
-      &quot;vega&quot;: 1816.176717619122,
-      &quot;gamma&quot;: 0.0007916641328541169,
       &quot;oi&quot;: 309465.0,
       &quot;volume&quot;: 1300.0
     },
@@ -646,10 +552,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 142.4,
-      &quot;iv&quot;: 0.10774954929138246,
-      &quot;abs_delta&quot;: 0.40574346350283197,
-      &quot;vega&quot;: 1781.8913793063034,
-      &quot;gamma&quot;: 0.0007831015595561145,
       &quot;oi&quot;: 7174700.0,
       &quot;volume&quot;: 23270.0
     },
@@ -658,10 +560,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 122.05,
-      &quot;iv&quot;: 0.10689391877847317,
-      &quot;abs_delta&quot;: 0.36640588300927757,
-      &quot;vega&quot;: 1729.5230838026828,
-      &quot;gamma&quot;: 0.000766170962529705,
       &quot;oi&quot;: 489515.0,
       &quot;volume&quot;: 715.0
     },
@@ -670,10 +568,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 103.9,
-      &quot;iv&quot;: 0.10617299869180853,
-      &quot;abs_delta&quot;: 0.32811351780084796,
-      &quot;vega&quot;: 1660.383930580215,
-      &quot;gamma&quot;: 0.0007405370000395938,
       &quot;oi&quot;: 2978105.0,
       &quot;volume&quot;: 3770.0
     },
@@ -682,10 +576,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
       &quot;option_close&quot;: 88.3,
-      &quot;iv&quot;: 0.105856250059979,
-      &quot;abs_delta&quot;: 0.29187932079433,
-      &quot;vega&quot;: 1577.7814579366711,
-      &quot;gamma&quot;: 0.0007058016465037006,
       &quot;oi&quot;: 786110.0,
       &quot;volume&quot;: 65.0
     },
@@ -694,10 +584,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
       &quot;option_close&quot;: 74.05,
-      &quot;iv&quot;: 0.10525754789849544,
-      &quot;abs_delta&quot;: 0.2569150603630199,
-      &quot;vega&quot;: 1481.4017204303993,
-      &quot;gamma&quot;: 0.0006664566728158438,
       &quot;oi&quot;: 2165215.0,
       &quot;volume&quot;: 3185.0
     },
@@ -706,10 +592,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
       &quot;option_close&quot;: 61.65,
-      &quot;iv&quot;: 0.10474622167631076,
-      &quot;abs_delta&quot;: 0.22416201107362405,
-      &quot;vega&quot;: 1375.3052034541315,
-      &quot;gamma&quot;: 0.0006217460632375052,
       &quot;oi&quot;: 367835.0,
       &quot;volume&quot;: 20995.0
     },
@@ -718,10 +600,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
       &quot;option_close&quot;: 51.55,
-      &quot;iv&quot;: 0.10478315447858279,
-      &quot;abs_delta&quot;: 0.19496658312498,
-      &quot;vega&quot;: 1266.8623521853885,
-      &quot;gamma&quot;: 0.0005725195034208823,
       &quot;oi&quot;: 3142165.0,
       &quot;volume&quot;: 2340.0
     },
@@ -730,10 +608,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 164.3,
-      &quot;iv&quot;: 0.10922690058573717,
-      &quot;abs_delta&quot;: 0.435795696846926,
-      &quot;vega&quot;: 1809.50827290574,
-      &quot;gamma&quot;: 0.0007844825489536115,
       &quot;oi&quot;: 2409680.0,
       &quot;volume&quot;: 8320.0
     },
@@ -742,10 +616,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 144.3,
-      &quot;iv&quot;: 0.1098718873529898,
-      &quot;abs_delta&quot;: 0.39747210589819837,
-      &quot;vega&quot;: 1772.419512807244,
-      &quot;gamma&quot;: 0.0007638925282461485,
       &quot;oi&quot;: 311350.0,
       &quot;volume&quot;: 1950.0
     },
@@ -754,10 +624,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 126.0,
-      &quot;iv&quot;: 0.11042607249308994,
-      &quot;abs_delta&quot;: 0.36036336145060877,
-      &quot;vega&quot;: 1719.8201648307872,
-      &quot;gamma&quot;: 0.0007375029046383004,
       &quot;oi&quot;: 2814695.0,
       &quot;volume&quot;: 7540.0
     },
@@ -766,10 +632,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 110.25,
-      &quot;iv&quot;: 0.1114400004533955,
-      &quot;abs_delta&quot;: 0.3254466907245317,
-      &quot;vega&quot;: 1654.8835387323802,
-      &quot;gamma&quot;: 0.0007031996650054681,
       &quot;oi&quot;: 269360.0,
       &quot;volume&quot;: 520.0
     },
@@ -778,10 +640,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 96.6,
-      &quot;iv&quot;: 0.11275034725787157,
-      &quot;abs_delta&quot;: 0.2929919332567741,
-      &quot;vega&quot;: 1580.5745536963511,
-      &quot;gamma&quot;: 0.0006638186075565532,
       &quot;oi&quot;: 2436200.0,
       &quot;volume&quot;: 6045.0
     },
@@ -790,10 +648,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 82.65,
-      &quot;iv&quot;: 0.11287517265275965,
-      &quot;abs_delta&quot;: 0.2606519599913554,
-      &quot;vega&quot;: 1492.51415704252,
-      &quot;gamma&quot;: 0.0006261413077676118,
       &quot;oi&quot;: 261495.0,
       &quot;volume&quot;: 1235.0
     },
@@ -802,10 +656,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 71.8,
-      &quot;iv&quot;: 0.11409107912858402,
-      &quot;abs_delta&quot;: 0.23234535657883715,
-      &quot;vega&quot;: 1403.3077156223999,
-      &quot;gamma&quot;: 0.0005824431600353728,
       &quot;oi&quot;: 8679320.0,
       &quot;volume&quot;: 9620.0
     },
@@ -814,10 +664,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 62.7,
-      &quot;iv&quot;: 0.11568026266605154,
-      &quot;abs_delta&quot;: 0.2070536304935907,
-      &quot;vega&quot;: 1313.4135964908473,
-      &quot;gamma&quot;: 0.0005376437060376639,
       &quot;oi&quot;: 248170.0,
       &quot;volume&quot;: 2795.0
     },
@@ -826,10 +672,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 53.8,
-      &quot;iv&quot;: 0.11655088356069938,
-      &quot;abs_delta&quot;: 0.1825937957891659,
-      &quot;vega&quot;: 1216.6864770327934,
-      &quot;gamma&quot;: 0.0004943282555294868,
       &quot;oi&quot;: 912600.0,
       &quot;volume&quot;: 3315.0
     },
@@ -838,10 +680,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 46.35,
-      &quot;iv&quot;: 0.11773288149515253,
-      &quot;abs_delta&quot;: 0.16092223329920574,
-      &quot;vega&quot;: 1122.3226335660202,
-      &quot;gamma&quot;: 0.00045141113972057764,
       &quot;oi&quot;: 433680.0,
       &quot;volume&quot;: 3445.0
     },
@@ -850,10 +688,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 39.85,
-      &quot;iv&quot;: 0.11892812065853395,
-      &quot;abs_delta&quot;: 0.14136371694809824,
-      &quot;vega&quot;: 1029.5812574524593,
-      &quot;gamma&quot;: 0.00040994764540111176,
       &quot;oi&quot;: 2308280.0,
       &quot;volume&quot;: 4810.0
     }
@@ -982,10 +816,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 255.6,
-      &quot;iv&quot;: 0.11465271208873792,
-      &quot;abs_delta&quot;: 0.5676755992671482,
-      &quot;vega&quot;: 1815.0043449291543,
-      &quot;gamma&quot;: 0.0007429149223846478,
       &quot;oi&quot;: 1181830.0,
       &quot;volume&quot;: 21905.0
     },
@@ -994,10 +824,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 225.6,
-      &quot;iv&quot;: 0.11297675785382691,
-      &quot;abs_delta&quot;: 0.5306500616134439,
-      &quot;vega&quot;: 1836.127917713211,
-      &quot;gamma&quot;: 0.0007627102302540105,
       &quot;oi&quot;: 211120.0,
       &quot;volume&quot;: 8645.0
     },
@@ -1006,10 +832,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 198.0,
-      &quot;iv&quot;: 0.11159817791854039,
-      &quot;abs_delta&quot;: 0.4923579603476314,
-      &quot;vega&quot;: 1841.22771254778,
-      &quot;gamma&quot;: 0.0007742766174953819,
       &quot;oi&quot;: 1619345.0,
       &quot;volume&quot;: 32175.0
     },
@@ -1018,10 +840,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 173.8,
-      &quot;iv&quot;: 0.11102468185438646,
-      &quot;abs_delta&quot;: 0.4536625239603991,
-      &quot;vega&quot;: 1829.1292932932943,
-      &quot;gamma&quot;: 0.0007731621992088347,
       &quot;oi&quot;: 290355.0,
       &quot;volume&quot;: 11570.0
     },
@@ -1030,10 +848,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 151.65,
-      &quot;iv&quot;: 0.11051731619590953,
-      &quot;abs_delta&quot;: 0.41514144814718024,
-      &quot;vega&quot;: 1799.7459690393566,
-      &quot;gamma&quot;: 0.0007642344743668849,
       &quot;oi&quot;: 6852625.0,
       &quot;volume&quot;: 67600.0
     },
@@ -1042,10 +856,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 130.05,
-      &quot;iv&quot;: 0.10923081452638286,
-      &quot;abs_delta&quot;: 0.3762484326589274,
-      &quot;vega&quot;: 1752.237700576846,
-      &quot;gamma&quot;: 0.0007528242379010807,
       &quot;oi&quot;: 442780.0,
       &quot;volume&quot;: 11765.0
     },
@@ -1054,10 +864,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 111.7,
-      &quot;iv&quot;: 0.10869422211888256,
-      &quot;abs_delta&quot;: 0.3388764067829384,
-      &quot;vega&quot;: 1689.2469496454912,
-      &quot;gamma&quot;: 0.0007293440253676371,
       &quot;oi&quot;: 2908685.0,
       &quot;volume&quot;: 17420.0
     },
@@ -1066,10 +872,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
       &quot;option_close&quot;: 94.95,
-      &quot;iv&quot;: 0.10800111448371548,
-      &quot;abs_delta&quot;: 0.30247855801561957,
-      &quot;vega&quot;: 1610.9500736279438,
-      &quot;gamma&quot;: 0.0007000024967602826,
       &quot;oi&quot;: 724165.0,
       &quot;volume&quot;: 8385.0
     },
@@ -1078,10 +880,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
       &quot;option_close&quot;: 80.15,
-      &quot;iv&quot;: 0.10739686740727103,
-      &quot;abs_delta&quot;: 0.2677538156120406,
-      &quot;vega&quot;: 1519.9102125828763,
-      &quot;gamma&quot;: 0.0006641590033806314,
       &quot;oi&quot;: 1978535.0,
       &quot;volume&quot;: 22880.0
     },
@@ -1090,10 +888,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
       &quot;option_close&quot;: 67.25,
-      &quot;iv&quot;: 0.10691924753645306,
-      &quot;abs_delta&quot;: 0.23513765124832026,
-      &quot;vega&quot;: 1418.9988097785854,
-      &quot;gamma&quot;: 0.0006228333837443471,
       &quot;oi&quot;: 342160.0,
       &quot;volume&quot;: 12220.0
     },
@@ -1102,10 +896,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
       &quot;option_close&quot;: 56.15,
-      &quot;iv&quot;: 0.10659524966208812,
-      &quot;abs_delta&quot;: 0.20498673838399967,
-      &quot;vega&quot;: 1311.5075325865755,
-      &quot;gamma&quot;: 0.0005774025310424883,
       &quot;oi&quot;: 2845375.0,
       &quot;volume&quot;: 30615.0
     },
@@ -1114,10 +904,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 165.3,
-      &quot;iv&quot;: 0.11134840606287863,
-      &quot;abs_delta&quot;: 0.4305866376149058,
-      &quot;vega&quot;: 1813.6192349232247,
-      &quot;gamma&quot;: 0.0007643774277447149,
       &quot;oi&quot;: 2160275.0,
       &quot;volume&quot;: 38350.0
     },
@@ -1126,10 +912,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 146.15,
-      &quot;iv&quot;: 0.11234338976938965,
-      &quot;abs_delta&quot;: 0.39357175701478553,
-      &quot;vega&quot;: 1775.638724435722,
-      &quot;gamma&quot;: 0.00074174192857326,
       &quot;oi&quot;: 311675.0,
       &quot;volume&quot;: 5200.0
     },
@@ -1138,10 +920,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 128.35,
-      &quot;iv&quot;: 0.11309496062508753,
-      &quot;abs_delta&quot;: 0.3577692933533563,
-      &quot;vega&quot;: 1723.2503932826417,
-      &quot;gamma&quot;: 0.0007150738192638968,
       &quot;oi&quot;: 2729155.0,
       &quot;volume&quot;: 35490.0
     },
@@ -1150,10 +928,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 112.0,
-      &quot;iv&quot;: 0.11368883030920435,
-      &quot;abs_delta&quot;: 0.32333589085941283,
-      &quot;vega&quot;: 1657.905514380628,
-      &quot;gamma&quot;: 0.0006843648933059907,
       &quot;oi&quot;: 265070.0,
       &quot;volume&quot;: 4095.0
     },
@@ -1162,10 +936,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 98.5,
-      &quot;iv&quot;: 0.11504345941557922,
-      &quot;abs_delta&quot;: 0.29182135684875066,
-      &quot;vega&quot;: 1584.7470702813057,
-      &quot;gamma&quot;: 0.0006464631439212702,
       &quot;oi&quot;: 2345200.0,
       &quot;volume&quot;: 30680.0
     },
@@ -1174,10 +944,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 86.1,
-      &quot;iv&quot;: 0.11618094075274565,
-      &quot;abs_delta&quot;: 0.26205916672218454,
-      &quot;vega&quot;: 1503.3939889987223,
-      &quot;gamma&quot;: 0.000607272571357139,
       &quot;oi&quot;: 230230.0,
       &quot;volume&quot;: 5915.0
     },
@@ -1186,10 +952,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 74.1,
-      &quot;iv&quot;: 0.1166461853812118,
-      &quot;abs_delta&quot;: 0.23316403345529357,
-      &quot;vega&quot;: 1412.3914839068025,
-      &quot;gamma&quot;: 0.0005682380280536534,
       &quot;oi&quot;: 8965125.0,
       &quot;volume&quot;: 53040.0
     },
@@ -1198,10 +960,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 65.05,
-      &quot;iv&quot;: 0.11830994413815106,
-      &quot;abs_delta&quot;: 0.20859163739733555,
-      &quot;vega&quot;: 1325.1132278704595,
-      &quot;gamma&quot;: 0.0005256267815372187,
       &quot;oi&quot;: 233415.0,
       &quot;volume&quot;: 4810.0
     },
@@ -1210,10 +968,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 55.6,
-      &quot;iv&quot;: 0.11880475617715013,
-      &quot;abs_delta&quot;: 0.18389505128663286,
-      &quot;vega&quot;: 1227.5955112716915,
-      &quot;gamma&quot;: 0.0004849167765002625,
       &quot;oi&quot;: 878670.0,
       &quot;volume&quot;: 10530.0
     },
@@ -1222,10 +976,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 47.85,
-      &quot;iv&quot;: 0.11978275551647583,
-      &quot;abs_delta&quot;: 0.16219497185962217,
-      &quot;vega&quot;: 1133.1868226020254,
-      &quot;gamma&quot;: 0.0004439693215538756,
       &quot;oi&quot;: 394355.0,
       &quot;volume&quot;: 5395.0
     },
@@ -1234,10 +984,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 41.75,
-      &quot;iv&quot;: 0.12142262908403122,
-      &quot;abs_delta&quot;: 0.14378918001367913,
-      &quot;vega&quot;: 1046.1891065813033,
-      &quot;gamma&quot;: 0.000404348937823229,
       &quot;oi&quot;: 2012595.0,
       &quot;volume&quot;: 57200.0
     }
@@ -1328,10 +1074,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 225.0,
-      &quot;iv&quot;: 0.09870033976478533,
-      &quot;abs_delta&quot;: 0.5769162580873527,
-      &quot;vega&quot;: 1795.1514750753822,
-      &quot;gamma&quot;: 0.0008650744179556415,
       &quot;oi&quot;: 255190.0,
       &quot;volume&quot;: 5265.0
     },
@@ -1340,10 +1082,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 196.6,
-      &quot;iv&quot;: 0.09809053430772742,
-      &quot;abs_delta&quot;: 0.5334976265029506,
-      &quot;vega&quot;: 1822.8040891545227,
-      &quot;gamma&quot;: 0.000883860876597351,
       &quot;oi&quot;: 128895.0,
       &quot;volume&quot;: 1885.0
     },
@@ -1352,10 +1090,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 170.5,
-      &quot;iv&quot;: 0.09754795190974742,
-      &quot;abs_delta&quot;: 0.48923263701999137,
-      &quot;vega&quot;: 1828.5899923874717,
-      &quot;gamma&quot;: 0.0008915982342827362,
       &quot;oi&quot;: 697775.0,
       &quot;volume&quot;: 3250.0
     },
@@ -1364,10 +1098,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 147.0,
-      &quot;iv&quot;: 0.09721862726512716,
-      &quot;abs_delta&quot;: 0.4448372617213915,
-      &quot;vega&quot;: 1811.7412749067933,
-      &quot;gamma&quot;: 0.0008863754331468176,
       &quot;oi&quot;: 169455.0,
       &quot;volume&quot;: 845.0
     },
@@ -1376,10 +1106,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 125.5,
-      &quot;iv&quot;: 0.0967741296503583,
-      &quot;abs_delta&quot;: 0.4007955800960826,
-      &quot;vega&quot;: 1772.4035477513441,
-      &quot;gamma&quot;: 0.0008711127156007633,
       &quot;oi&quot;: 812565.0,
       &quot;volume&quot;: 1365.0
     },
@@ -1388,10 +1114,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 107.0,
-      &quot;iv&quot;: 0.09680643575305523,
-      &quot;abs_delta&quot;: 0.3583840165308982,
-      &quot;vega&quot;: 1712.7568055949982,
-      &quot;gamma&quot;: 0.0008415162136745205,
       &quot;oi&quot;: 125060.0,
       &quot;volume&quot;: 520.0
     },
@@ -1400,10 +1122,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 89.9,
-      &quot;iv&quot;: 0.09643854899463736,
-      &quot;abs_delta&quot;: 0.31703192049305934,
-      &quot;vega&quot;: 1633.3194985291016,
-      &quot;gamma&quot;: 0.0008055481338983824,
       &quot;oi&quot;: 677755.0,
       &quot;volume&quot;: 4875.0
     },
@@ -1412,10 +1130,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 75.35,
-      &quot;iv&quot;: 0.09641093632440205,
-      &quot;abs_delta&quot;: 0.2783538681696919,
-      &quot;vega&quot;: 1539.08969216445,
-      &quot;gamma&quot;: 0.0007592916877546002,
       &quot;oi&quot;: 119925.0,
       &quot;volume&quot;: 130.0
     },
@@ -1424,10 +1138,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 62.7,
-      &quot;iv&quot;: 0.09641954770091181,
-      &quot;abs_delta&quot;: 0.24226699403448843,
-      &quot;vega&quot;: 1432.7401577686414,
-      &quot;gamma&quot;: 0.0007067622757302458,
       &quot;oi&quot;: 988195.0,
       &quot;volume&quot;: 7215.0
     },
@@ -1436,10 +1146,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 52.1,
-      &quot;iv&quot;: 0.09668865474023855,
-      &quot;abs_delta&quot;: 0.2095912698555628,
-      &quot;vega&quot;: 1319.9667351388628,
-      &quot;gamma&quot;: 0.000649319559555393,
       &quot;oi&quot;: 124475.0,
       &quot;volume&quot;: 130.0
     },
@@ -1448,10 +1154,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 42.7,
-      &quot;iv&quot;: 0.09670733043179429,
-      &quot;abs_delta&quot;: 0.1792460920475481,
-      &quot;vega&quot;: 1200.0044918889546,
-      &quot;gamma&quot;: 0.0005901935968332141,
       &quot;oi&quot;: 598000.0,
       &quot;volume&quot;: 1560.0
     },
@@ -1460,10 +1162,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 147.1,
-      &quot;iv&quot;: 0.10176716813860495,
-      &quot;abs_delta&quot;: 0.4251487462940198,
-      &quot;vega&quot;: 1796.9635209871929,
-      &quot;gamma&quot;: 0.0008398516656176826,
       &quot;oi&quot;: 417885.0,
       &quot;volume&quot;: 6045.0
     },
@@ -1472,10 +1170,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 127.2,
-      &quot;iv&quot;: 0.10211921158042313,
-      &quot;abs_delta&quot;: 0.38398487184241237,
-      &quot;vega&quot;: 1751.351306712837,
-      &quot;gamma&quot;: 0.0008157119679327559,
       &quot;oi&quot;: 108225.0,
       &quot;volume&quot;: 3575.0
     },
@@ -1484,10 +1178,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 109.9,
-      &quot;iv&quot;: 0.10282258424177279,
-      &quot;abs_delta&quot;: 0.3447575893764686,
-      &quot;vega&quot;: 1688.9450966809916,
-      &quot;gamma&quot;: 0.0007812643975192652,
       &quot;oi&quot;: 941720.0,
       &quot;volume&quot;: 15795.0
     },
@@ -1496,10 +1186,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 94.45,
-      &quot;iv&quot;: 0.1035148078269393,
-      &quot;abs_delta&quot;: 0.3075355287777267,
-      &quot;vega&quot;: 1612.0092295388645,
-      &quot;gamma&quot;: 0.0007406892822076435,
       &quot;oi&quot;: 131430.0,
       &quot;volume&quot;: 585.0
     },
@@ -1508,10 +1194,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 80.9,
-      &quot;iv&quot;: 0.10430120842213847,
-      &quot;abs_delta&quot;: 0.2727547805807671,
-      &quot;vega&quot;: 1523.7856654427903,
-      &quot;gamma&quot;: 0.0006948731971067341,
       &quot;oi&quot;: 439270.0,
       &quot;volume&quot;: 1365.0
     },
@@ -1520,10 +1202,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 68.75,
-      &quot;iv&quot;: 0.10493622873609385,
-      &quot;abs_delta&quot;: 0.24014270894847733,
-      &quot;vega&quot;: 1425.898166567863,
-      &quot;gamma&quot;: 0.0006462998796106632,
       &quot;oi&quot;: 88400.0,
       &quot;volume&quot;: 65.0
     },
@@ -1532,10 +1210,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 59.2,
-      &quot;iv&quot;: 0.10638827485102398,
-      &quot;abs_delta&quot;: 0.211812355669177,
-      &quot;vega&quot;: 1328.1547897187124,
-      &quot;gamma&quot;: 0.0005937805160568802,
       &quot;oi&quot;: 499330.0,
       &quot;volume&quot;: 4745.0
     },
@@ -1544,10 +1218,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23750.0,
       &quot;option_close&quot;: 50.45,
-      &quot;iv&quot;: 0.10749936418392483,
-      &quot;abs_delta&quot;: 0.18542096580677558,
-      &quot;vega&quot;: 1225.671429447759,
-      &quot;gamma&quot;: 0.0005422994747600578,
       &quot;oi&quot;: 44200.0,
       &quot;volume&quot;: 130.0
     },
@@ -1556,10 +1226,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23700.0,
       &quot;option_close&quot;: 42.85,
-      &quot;iv&quot;: 0.10860488864979587,
-      &quot;abs_delta&quot;: 0.16158273112839816,
-      &quot;vega&quot;: 1122.8424098621401,
-      &quot;gamma&quot;: 0.0004917455625361402,
       &quot;oi&quot;: 489125.0,
       &quot;volume&quot;: 2015.0
     },
@@ -1568,10 +1234,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23650.0,
       &quot;option_close&quot;: 35.9,
-      &quot;iv&quot;: 0.10933465280240012,
-      &quot;abs_delta&quot;: 0.1393980476350074,
-      &quot;vega&quot;: 1017.5877817573584,
-      &quot;gamma&quot;: 0.00044267507566853905,
       &quot;oi&quot;: 78780.0,
       &quot;volume&quot;: 65.0
     },
@@ -1580,10 +1242,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23600.0,
       &quot;option_close&quot;: 31.4,
-      &quot;iv&quot;: 0.11164294099358962,
-      &quot;abs_delta&quot;: 0.12288365639044607,
-      &quot;vega&quot;: 932.6800305401295,
-      &quot;gamma&quot;: 0.00039734927629234406,
       &quot;oi&quot;: 709215.0,
       &quot;volume&quot;: 2015.0
     }
@@ -1772,10 +1430,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 243.85,
-      &quot;iv&quot;: 0.11128362027225265,
-      &quot;abs_delta&quot;: 0.5631795847778766,
-      &quot;vega&quot;: 1810.2632965035048,
-      &quot;gamma&quot;: 0.0007703051914180399,
       &quot;oi&quot;: 1573715.0,
       &quot;volume&quot;: 7410.0
     },
@@ -1784,10 +1438,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 215.2,
-      &quot;iv&quot;: 0.11020678006532554,
-      &quot;abs_delta&quot;: 0.5246403251911955,
-      &quot;vega&quot;: 1829.8035819116574,
-      &quot;gamma&quot;: 0.0007862279596674241,
       &quot;oi&quot;: 337155.0,
       &quot;volume&quot;: 715.0
     },
@@ -1796,10 +1446,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 189.3,
-      &quot;iv&quot;: 0.1095772660154901,
-      &quot;abs_delta&quot;: 0.4852802769944634,
-      &quot;vega&quot;: 1832.0534906756454,
-      &quot;gamma&quot;: 0.0007917170787377237,
       &quot;oi&quot;: 2049320.0,
       &quot;volume&quot;: 19565.0
     },
@@ -1808,10 +1454,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 164.8,
-      &quot;iv&quot;: 0.10863492254866176,
-      &quot;abs_delta&quot;: 0.4455143140131051,
-      &quot;vega&quot;: 1816.176717619122,
-      &quot;gamma&quot;: 0.0007916641328541169,
       &quot;oi&quot;: 309465.0,
       &quot;volume&quot;: 1300.0
     },
@@ -1820,10 +1462,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 142.4,
-      &quot;iv&quot;: 0.10774954929138246,
-      &quot;abs_delta&quot;: 0.40574346350283197,
-      &quot;vega&quot;: 1781.8913793063034,
-      &quot;gamma&quot;: 0.0007831015595561145,
       &quot;oi&quot;: 7174700.0,
       &quot;volume&quot;: 23270.0
     },
@@ -1832,10 +1470,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 122.05,
-      &quot;iv&quot;: 0.10689391877847317,
-      &quot;abs_delta&quot;: 0.36640588300927757,
-      &quot;vega&quot;: 1729.5230838026828,
-      &quot;gamma&quot;: 0.000766170962529705,
       &quot;oi&quot;: 489515.0,
       &quot;volume&quot;: 715.0
     },
@@ -1844,10 +1478,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 103.9,
-      &quot;iv&quot;: 0.10617299869180853,
-      &quot;abs_delta&quot;: 0.32811351780084796,
-      &quot;vega&quot;: 1660.383930580215,
-      &quot;gamma&quot;: 0.0007405370000395938,
       &quot;oi&quot;: 2978105.0,
       &quot;volume&quot;: 3770.0
     },
@@ -1856,10 +1486,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
       &quot;option_close&quot;: 88.3,
-      &quot;iv&quot;: 0.105856250059979,
-      &quot;abs_delta&quot;: 0.29187932079433,
-      &quot;vega&quot;: 1577.7814579366711,
-      &quot;gamma&quot;: 0.0007058016465037006,
       &quot;oi&quot;: 786110.0,
       &quot;volume&quot;: 65.0
     },
@@ -1868,10 +1494,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
       &quot;option_close&quot;: 74.05,
-      &quot;iv&quot;: 0.10525754789849544,
-      &quot;abs_delta&quot;: 0.2569150603630199,
-      &quot;vega&quot;: 1481.4017204303993,
-      &quot;gamma&quot;: 0.0006664566728158438,
       &quot;oi&quot;: 2165215.0,
       &quot;volume&quot;: 3185.0
     },
@@ -1880,10 +1502,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
       &quot;option_close&quot;: 61.65,
-      &quot;iv&quot;: 0.10474622167631076,
-      &quot;abs_delta&quot;: 0.22416201107362405,
-      &quot;vega&quot;: 1375.3052034541315,
-      &quot;gamma&quot;: 0.0006217460632375052,
       &quot;oi&quot;: 367835.0,
       &quot;volume&quot;: 20995.0
     },
@@ -1892,10 +1510,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
       &quot;option_close&quot;: 51.55,
-      &quot;iv&quot;: 0.10478315447858279,
-      &quot;abs_delta&quot;: 0.19496658312498,
-      &quot;vega&quot;: 1266.8623521853885,
-      &quot;gamma&quot;: 0.0005725195034208823,
       &quot;oi&quot;: 3142165.0,
       &quot;volume&quot;: 2340.0
     },
@@ -1904,10 +1518,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 164.3,
-      &quot;iv&quot;: 0.10922690058573717,
-      &quot;abs_delta&quot;: 0.435795696846926,
-      &quot;vega&quot;: 1809.50827290574,
-      &quot;gamma&quot;: 0.0007844825489536115,
       &quot;oi&quot;: 2409680.0,
       &quot;volume&quot;: 8320.0
     },
@@ -1916,10 +1526,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 144.3,
-      &quot;iv&quot;: 0.1098718873529898,
-      &quot;abs_delta&quot;: 0.39747210589819837,
-      &quot;vega&quot;: 1772.419512807244,
-      &quot;gamma&quot;: 0.0007638925282461485,
       &quot;oi&quot;: 311350.0,
       &quot;volume&quot;: 1950.0
     },
@@ -1928,10 +1534,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 126.0,
-      &quot;iv&quot;: 0.11042607249308994,
-      &quot;abs_delta&quot;: 0.36036336145060877,
-      &quot;vega&quot;: 1719.8201648307872,
-      &quot;gamma&quot;: 0.0007375029046383004,
       &quot;oi&quot;: 2814695.0,
       &quot;volume&quot;: 7540.0
     },
@@ -1940,10 +1542,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 110.25,
-      &quot;iv&quot;: 0.1114400004533955,
-      &quot;abs_delta&quot;: 0.3254466907245317,
-      &quot;vega&quot;: 1654.8835387323802,
-      &quot;gamma&quot;: 0.0007031996650054681,
       &quot;oi&quot;: 269360.0,
       &quot;volume&quot;: 520.0
     },
@@ -1952,10 +1550,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 96.6,
-      &quot;iv&quot;: 0.11275034725787157,
-      &quot;abs_delta&quot;: 0.2929919332567741,
-      &quot;vega&quot;: 1580.5745536963511,
-      &quot;gamma&quot;: 0.0006638186075565532,
       &quot;oi&quot;: 2436200.0,
       &quot;volume&quot;: 6045.0
     },
@@ -1964,10 +1558,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 82.65,
-      &quot;iv&quot;: 0.11287517265275965,
-      &quot;abs_delta&quot;: 0.2606519599913554,
-      &quot;vega&quot;: 1492.51415704252,
-      &quot;gamma&quot;: 0.0006261413077676118,
       &quot;oi&quot;: 261495.0,
       &quot;volume&quot;: 1235.0
     },
@@ -1976,10 +1566,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 71.8,
-      &quot;iv&quot;: 0.11409107912858402,
-      &quot;abs_delta&quot;: 0.23234535657883715,
-      &quot;vega&quot;: 1403.3077156223999,
-      &quot;gamma&quot;: 0.0005824431600353728,
       &quot;oi&quot;: 8679320.0,
       &quot;volume&quot;: 9620.0
     },
@@ -1988,10 +1574,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 62.7,
-      &quot;iv&quot;: 0.11568026266605154,
-      &quot;abs_delta&quot;: 0.2070536304935907,
-      &quot;vega&quot;: 1313.4135964908473,
-      &quot;gamma&quot;: 0.0005376437060376639,
       &quot;oi&quot;: 248170.0,
       &quot;volume&quot;: 2795.0
     },
@@ -2000,10 +1582,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 53.8,
-      &quot;iv&quot;: 0.11655088356069938,
-      &quot;abs_delta&quot;: 0.1825937957891659,
-      &quot;vega&quot;: 1216.6864770327934,
-      &quot;gamma&quot;: 0.0004943282555294868,
       &quot;oi&quot;: 912600.0,
       &quot;volume&quot;: 3315.0
     },
@@ -2012,10 +1590,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 46.35,
-      &quot;iv&quot;: 0.11773288149515253,
-      &quot;abs_delta&quot;: 0.16092223329920574,
-      &quot;vega&quot;: 1122.3226335660202,
-      &quot;gamma&quot;: 0.00045141113972057764,
       &quot;oi&quot;: 433680.0,
       &quot;volume&quot;: 3445.0
     },
@@ -2024,10 +1598,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 39.85,
-      &quot;iv&quot;: 0.11892812065853395,
-      &quot;abs_delta&quot;: 0.14136371694809824,
-      &quot;vega&quot;: 1029.5812574524593,
-      &quot;gamma&quot;: 0.00040994764540111176,
       &quot;oi&quot;: 2308280.0,
       &quot;volume&quot;: 4810.0
     }
@@ -2094,10 +1664,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 225.0,
-      &quot;iv&quot;: 0.09870033976478533,
-      &quot;abs_delta&quot;: 0.5769162580873527,
-      &quot;vega&quot;: 1795.1514750753822,
-      &quot;gamma&quot;: 0.0008650744179556415,
       &quot;oi&quot;: 255190.0,
       &quot;volume&quot;: 5265.0
     },
@@ -2106,10 +1672,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 196.6,
-      &quot;iv&quot;: 0.09809053430772742,
-      &quot;abs_delta&quot;: 0.5334976265029506,
-      &quot;vega&quot;: 1822.8040891545227,
-      &quot;gamma&quot;: 0.000883860876597351,
       &quot;oi&quot;: 128895.0,
       &quot;volume&quot;: 1885.0
     },
@@ -2118,10 +1680,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 170.5,
-      &quot;iv&quot;: 0.09754795190974742,
-      &quot;abs_delta&quot;: 0.48923263701999137,
-      &quot;vega&quot;: 1828.5899923874717,
-      &quot;gamma&quot;: 0.0008915982342827362,
       &quot;oi&quot;: 697775.0,
       &quot;volume&quot;: 3250.0
     },
@@ -2130,10 +1688,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 147.0,
-      &quot;iv&quot;: 0.09721862726512716,
-      &quot;abs_delta&quot;: 0.4448372617213915,
-      &quot;vega&quot;: 1811.7412749067933,
-      &quot;gamma&quot;: 0.0008863754331468176,
       &quot;oi&quot;: 169455.0,
       &quot;volume&quot;: 845.0
     },
@@ -2142,10 +1696,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 125.5,
-      &quot;iv&quot;: 0.0967741296503583,
-      &quot;abs_delta&quot;: 0.4007955800960826,
-      &quot;vega&quot;: 1772.4035477513441,
-      &quot;gamma&quot;: 0.0008711127156007633,
       &quot;oi&quot;: 812565.0,
       &quot;volume&quot;: 1365.0
     },
@@ -2154,10 +1704,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 107.0,
-      &quot;iv&quot;: 0.09680643575305523,
-      &quot;abs_delta&quot;: 0.3583840165308982,
-      &quot;vega&quot;: 1712.7568055949982,
-      &quot;gamma&quot;: 0.0008415162136745205,
       &quot;oi&quot;: 125060.0,
       &quot;volume&quot;: 520.0
     },
@@ -2166,10 +1712,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 89.9,
-      &quot;iv&quot;: 0.09643854899463736,
-      &quot;abs_delta&quot;: 0.31703192049305934,
-      &quot;vega&quot;: 1633.3194985291016,
-      &quot;gamma&quot;: 0.0008055481338983824,
       &quot;oi&quot;: 677755.0,
       &quot;volume&quot;: 4875.0
     },
@@ -2178,10 +1720,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 75.35,
-      &quot;iv&quot;: 0.09641093632440205,
-      &quot;abs_delta&quot;: 0.2783538681696919,
-      &quot;vega&quot;: 1539.08969216445,
-      &quot;gamma&quot;: 0.0007592916877546002,
       &quot;oi&quot;: 119925.0,
       &quot;volume&quot;: 130.0
     },
@@ -2190,10 +1728,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 62.7,
-      &quot;iv&quot;: 0.09641954770091181,
-      &quot;abs_delta&quot;: 0.24226699403448843,
-      &quot;vega&quot;: 1432.7401577686414,
-      &quot;gamma&quot;: 0.0007067622757302458,
       &quot;oi&quot;: 988195.0,
       &quot;volume&quot;: 7215.0
     },
@@ -2202,10 +1736,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 52.1,
-      &quot;iv&quot;: 0.09668865474023855,
-      &quot;abs_delta&quot;: 0.2095912698555628,
-      &quot;vega&quot;: 1319.9667351388628,
-      &quot;gamma&quot;: 0.000649319559555393,
       &quot;oi&quot;: 124475.0,
       &quot;volume&quot;: 130.0
     },
@@ -2214,10 +1744,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 42.7,
-      &quot;iv&quot;: 0.09670733043179429,
-      &quot;abs_delta&quot;: 0.1792460920475481,
-      &quot;vega&quot;: 1200.0044918889546,
-      &quot;gamma&quot;: 0.0005901935968332141,
       &quot;oi&quot;: 598000.0,
       &quot;volume&quot;: 1560.0
     },
@@ -2226,10 +1752,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 147.1,
-      &quot;iv&quot;: 0.10176716813860495,
-      &quot;abs_delta&quot;: 0.4251487462940198,
-      &quot;vega&quot;: 1796.9635209871929,
-      &quot;gamma&quot;: 0.0008398516656176826,
       &quot;oi&quot;: 417885.0,
       &quot;volume&quot;: 6045.0
     },
@@ -2238,10 +1760,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 127.2,
-      &quot;iv&quot;: 0.10211921158042313,
-      &quot;abs_delta&quot;: 0.38398487184241237,
-      &quot;vega&quot;: 1751.351306712837,
-      &quot;gamma&quot;: 0.0008157119679327559,
       &quot;oi&quot;: 108225.0,
       &quot;volume&quot;: 3575.0
     },
@@ -2250,10 +1768,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 109.9,
-      &quot;iv&quot;: 0.10282258424177279,
-      &quot;abs_delta&quot;: 0.3447575893764686,
-      &quot;vega&quot;: 1688.9450966809916,
-      &quot;gamma&quot;: 0.0007812643975192652,
       &quot;oi&quot;: 941720.0,
       &quot;volume&quot;: 15795.0
     },
@@ -2262,10 +1776,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 94.45,
-      &quot;iv&quot;: 0.1035148078269393,
-      &quot;abs_delta&quot;: 0.3075355287777267,
-      &quot;vega&quot;: 1612.0092295388645,
-      &quot;gamma&quot;: 0.0007406892822076435,
       &quot;oi&quot;: 131430.0,
       &quot;volume&quot;: 585.0
     },
@@ -2274,10 +1784,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 80.9,
-      &quot;iv&quot;: 0.10430120842213847,
-      &quot;abs_delta&quot;: 0.2727547805807671,
-      &quot;vega&quot;: 1523.7856654427903,
-      &quot;gamma&quot;: 0.0006948731971067341,
       &quot;oi&quot;: 439270.0,
       &quot;volume&quot;: 1365.0
     },
@@ -2286,10 +1792,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 68.75,
-      &quot;iv&quot;: 0.10493622873609385,
-      &quot;abs_delta&quot;: 0.24014270894847733,
-      &quot;vega&quot;: 1425.898166567863,
-      &quot;gamma&quot;: 0.0006462998796106632,
       &quot;oi&quot;: 88400.0,
       &quot;volume&quot;: 65.0
     },
@@ -2298,10 +1800,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 59.2,
-      &quot;iv&quot;: 0.10638827485102398,
-      &quot;abs_delta&quot;: 0.211812355669177,
-      &quot;vega&quot;: 1328.1547897187124,
-      &quot;gamma&quot;: 0.0005937805160568802,
       &quot;oi&quot;: 499330.0,
       &quot;volume&quot;: 4745.0
     },
@@ -2310,10 +1808,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23750.0,
       &quot;option_close&quot;: 50.45,
-      &quot;iv&quot;: 0.10749936418392483,
-      &quot;abs_delta&quot;: 0.18542096580677558,
-      &quot;vega&quot;: 1225.671429447759,
-      &quot;gamma&quot;: 0.0005422994747600578,
       &quot;oi&quot;: 44200.0,
       &quot;volume&quot;: 130.0
     },
@@ -2322,10 +1816,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23700.0,
       &quot;option_close&quot;: 42.85,
-      &quot;iv&quot;: 0.10860488864979587,
-      &quot;abs_delta&quot;: 0.16158273112839816,
-      &quot;vega&quot;: 1122.8424098621401,
-      &quot;gamma&quot;: 0.0004917455625361402,
       &quot;oi&quot;: 489125.0,
       &quot;volume&quot;: 2015.0
     },
@@ -2334,10 +1824,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23650.0,
       &quot;option_close&quot;: 35.9,
-      &quot;iv&quot;: 0.10933465280240012,
-      &quot;abs_delta&quot;: 0.1393980476350074,
-      &quot;vega&quot;: 1017.5877817573584,
-      &quot;gamma&quot;: 0.00044267507566853905,
       &quot;oi&quot;: 78780.0,
       &quot;volume&quot;: 65.0
     },
@@ -2346,10 +1832,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23600.0,
       &quot;option_close&quot;: 31.4,
-      &quot;iv&quot;: 0.11164294099358962,
-      &quot;abs_delta&quot;: 0.12288365639044607,
-      &quot;vega&quot;: 932.6800305401295,
-      &quot;gamma&quot;: 0.00039734927629234406,
       &quot;oi&quot;: 709215.0,
       &quot;volume&quot;: 2015.0
     }
@@ -2435,10 +1917,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 255.6,
-      &quot;iv&quot;: 0.11465271208873792,
-      &quot;abs_delta&quot;: 0.5676755992671482,
-      &quot;vega&quot;: 1815.0043449291543,
-      &quot;gamma&quot;: 0.0007429149223846478,
       &quot;oi&quot;: 1181830.0,
       &quot;volume&quot;: 21905.0
     },
@@ -2447,10 +1925,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 225.6,
-      &quot;iv&quot;: 0.11297675785382691,
-      &quot;abs_delta&quot;: 0.5306500616134439,
-      &quot;vega&quot;: 1836.127917713211,
-      &quot;gamma&quot;: 0.0007627102302540105,
       &quot;oi&quot;: 211120.0,
       &quot;volume&quot;: 8645.0
     },
@@ -2459,10 +1933,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 198.0,
-      &quot;iv&quot;: 0.11159817791854039,
-      &quot;abs_delta&quot;: 0.4923579603476314,
-      &quot;vega&quot;: 1841.22771254778,
-      &quot;gamma&quot;: 0.0007742766174953819,
       &quot;oi&quot;: 1619345.0,
       &quot;volume&quot;: 32175.0
     },
@@ -2471,10 +1941,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 173.8,
-      &quot;iv&quot;: 0.11102468185438646,
-      &quot;abs_delta&quot;: 0.4536625239603991,
-      &quot;vega&quot;: 1829.1292932932943,
-      &quot;gamma&quot;: 0.0007731621992088347,
       &quot;oi&quot;: 290355.0,
       &quot;volume&quot;: 11570.0
     },
@@ -2483,10 +1949,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 151.65,
-      &quot;iv&quot;: 0.11051731619590953,
-      &quot;abs_delta&quot;: 0.41514144814718024,
-      &quot;vega&quot;: 1799.7459690393566,
-      &quot;gamma&quot;: 0.0007642344743668849,
       &quot;oi&quot;: 6852625.0,
       &quot;volume&quot;: 67600.0
     },
@@ -2495,10 +1957,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 130.05,
-      &quot;iv&quot;: 0.10923081452638286,
-      &quot;abs_delta&quot;: 0.3762484326589274,
-      &quot;vega&quot;: 1752.237700576846,
-      &quot;gamma&quot;: 0.0007528242379010807,
       &quot;oi&quot;: 442780.0,
       &quot;volume&quot;: 11765.0
     },
@@ -2507,10 +1965,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 111.7,
-      &quot;iv&quot;: 0.10869422211888256,
-      &quot;abs_delta&quot;: 0.3388764067829384,
-      &quot;vega&quot;: 1689.2469496454912,
-      &quot;gamma&quot;: 0.0007293440253676371,
       &quot;oi&quot;: 2908685.0,
       &quot;volume&quot;: 17420.0
     },
@@ -2519,10 +1973,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
       &quot;option_close&quot;: 94.95,
-      &quot;iv&quot;: 0.10800111448371548,
-      &quot;abs_delta&quot;: 0.30247855801561957,
-      &quot;vega&quot;: 1610.9500736279438,
-      &quot;gamma&quot;: 0.0007000024967602826,
       &quot;oi&quot;: 724165.0,
       &quot;volume&quot;: 8385.0
     },
@@ -2531,10 +1981,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
       &quot;option_close&quot;: 80.15,
-      &quot;iv&quot;: 0.10739686740727103,
-      &quot;abs_delta&quot;: 0.2677538156120406,
-      &quot;vega&quot;: 1519.9102125828763,
-      &quot;gamma&quot;: 0.0006641590033806314,
       &quot;oi&quot;: 1978535.0,
       &quot;volume&quot;: 22880.0
     },
@@ -2543,10 +1989,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
       &quot;option_close&quot;: 67.25,
-      &quot;iv&quot;: 0.10691924753645306,
-      &quot;abs_delta&quot;: 0.23513765124832026,
-      &quot;vega&quot;: 1418.9988097785854,
-      &quot;gamma&quot;: 0.0006228333837443471,
       &quot;oi&quot;: 342160.0,
       &quot;volume&quot;: 12220.0
     },
@@ -2555,10 +1997,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
       &quot;option_close&quot;: 56.15,
-      &quot;iv&quot;: 0.10659524966208812,
-      &quot;abs_delta&quot;: 0.20498673838399967,
-      &quot;vega&quot;: 1311.5075325865755,
-      &quot;gamma&quot;: 0.0005774025310424883,
       &quot;oi&quot;: 2845375.0,
       &quot;volume&quot;: 30615.0
     },
@@ -2567,10 +2005,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 165.3,
-      &quot;iv&quot;: 0.11134840606287863,
-      &quot;abs_delta&quot;: 0.4305866376149058,
-      &quot;vega&quot;: 1813.6192349232247,
-      &quot;gamma&quot;: 0.0007643774277447149,
       &quot;oi&quot;: 2160275.0,
       &quot;volume&quot;: 38350.0
     },
@@ -2579,10 +2013,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 146.15,
-      &quot;iv&quot;: 0.11234338976938965,
-      &quot;abs_delta&quot;: 0.39357175701478553,
-      &quot;vega&quot;: 1775.638724435722,
-      &quot;gamma&quot;: 0.00074174192857326,
       &quot;oi&quot;: 311675.0,
       &quot;volume&quot;: 5200.0
     },
@@ -2591,10 +2021,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 128.35,
-      &quot;iv&quot;: 0.11309496062508753,
-      &quot;abs_delta&quot;: 0.3577692933533563,
-      &quot;vega&quot;: 1723.2503932826417,
-      &quot;gamma&quot;: 0.0007150738192638968,
       &quot;oi&quot;: 2729155.0,
       &quot;volume&quot;: 35490.0
     },
@@ -2603,10 +2029,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 112.0,
-      &quot;iv&quot;: 0.11368883030920435,
-      &quot;abs_delta&quot;: 0.32333589085941283,
-      &quot;vega&quot;: 1657.905514380628,
-      &quot;gamma&quot;: 0.0006843648933059907,
       &quot;oi&quot;: 265070.0,
       &quot;volume&quot;: 4095.0
     },
@@ -2615,10 +2037,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 98.5,
-      &quot;iv&quot;: 0.11504345941557922,
-      &quot;abs_delta&quot;: 0.29182135684875066,
-      &quot;vega&quot;: 1584.7470702813057,
-      &quot;gamma&quot;: 0.0006464631439212702,
       &quot;oi&quot;: 2345200.0,
       &quot;volume&quot;: 30680.0
     },
@@ -2627,10 +2045,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 86.1,
-      &quot;iv&quot;: 0.11618094075274565,
-      &quot;abs_delta&quot;: 0.26205916672218454,
-      &quot;vega&quot;: 1503.3939889987223,
-      &quot;gamma&quot;: 0.000607272571357139,
       &quot;oi&quot;: 230230.0,
       &quot;volume&quot;: 5915.0
     },
@@ -2639,10 +2053,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 74.1,
-      &quot;iv&quot;: 0.1166461853812118,
-      &quot;abs_delta&quot;: 0.23316403345529357,
-      &quot;vega&quot;: 1412.3914839068025,
-      &quot;gamma&quot;: 0.0005682380280536534,
       &quot;oi&quot;: 8965125.0,
       &quot;volume&quot;: 53040.0
     },
@@ -2651,10 +2061,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 65.05,
-      &quot;iv&quot;: 0.11830994413815106,
-      &quot;abs_delta&quot;: 0.20859163739733555,
-      &quot;vega&quot;: 1325.1132278704595,
-      &quot;gamma&quot;: 0.0005256267815372187,
       &quot;oi&quot;: 233415.0,
       &quot;volume&quot;: 4810.0
     },
@@ -2663,10 +2069,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 55.6,
-      &quot;iv&quot;: 0.11880475617715013,
-      &quot;abs_delta&quot;: 0.18389505128663286,
-      &quot;vega&quot;: 1227.5955112716915,
-      &quot;gamma&quot;: 0.0004849167765002625,
       &quot;oi&quot;: 878670.0,
       &quot;volume&quot;: 10530.0
     },
@@ -2675,10 +2077,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 47.85,
-      &quot;iv&quot;: 0.11978275551647583,
-      &quot;abs_delta&quot;: 0.16219497185962217,
-      &quot;vega&quot;: 1133.1868226020254,
-      &quot;gamma&quot;: 0.0004439693215538756,
       &quot;oi&quot;: 394355.0,
       &quot;volume&quot;: 5395.0
     },
@@ -2687,10 +2085,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 41.75,
-      &quot;iv&quot;: 0.12142262908403122,
-      &quot;abs_delta&quot;: 0.14378918001367913,
-      &quot;vega&quot;: 1046.1891065813033,
-      &quot;gamma&quot;: 0.000404348937823229,
       &quot;oi&quot;: 2012595.0,
       &quot;volume&quot;: 57200.0
     }
@@ -2759,221 +2153,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 100.0,
-      &quot;iv&quot;: 0.1,
-      &quot;abs_delta&quot;: 0.3,
-      &quot;vega&quot;: 1000.0,
-      &quot;gamma&quot;: 0.0005
+      &quot;option_close&quot;: 100.0
     }
   ]
 }</pre>
@@ -3062,10 +2368,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 255.6,
-      &quot;iv&quot;: 0.11465271208873792,
-      &quot;abs_delta&quot;: 0.5676755992671482,
-      &quot;vega&quot;: 1815.0043449291543,
-      &quot;gamma&quot;: 0.0007429149223846478,
       &quot;oi&quot;: 1181830.0,
       &quot;volume&quot;: 21905.0
     },
@@ -3074,10 +2376,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
       &quot;option_close&quot;: 225.6,
-      &quot;iv&quot;: 0.11297675785382691,
-      &quot;abs_delta&quot;: 0.5306500616134439,
-      &quot;vega&quot;: 1836.127917713211,
-      &quot;gamma&quot;: 0.0007627102302540105,
       &quot;oi&quot;: 211120.0,
       &quot;volume&quot;: 8645.0
     },
@@ -3086,10 +2384,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
       &quot;option_close&quot;: 198.0,
-      &quot;iv&quot;: 0.11159817791854039,
-      &quot;abs_delta&quot;: 0.4923579603476314,
-      &quot;vega&quot;: 1841.22771254778,
-      &quot;gamma&quot;: 0.0007742766174953819,
       &quot;oi&quot;: 1619345.0,
       &quot;volume&quot;: 32175.0
     },
@@ -3098,10 +2392,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
       &quot;option_close&quot;: 173.8,
-      &quot;iv&quot;: 0.11102468185438646,
-      &quot;abs_delta&quot;: 0.4536625239603991,
-      &quot;vega&quot;: 1829.1292932932943,
-      &quot;gamma&quot;: 0.0007731621992088347,
       &quot;oi&quot;: 290355.0,
       &quot;volume&quot;: 11570.0
     },
@@ -3110,10 +2400,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
       &quot;option_close&quot;: 151.65,
-      &quot;iv&quot;: 0.11051731619590953,
-      &quot;abs_delta&quot;: 0.41514144814718024,
-      &quot;vega&quot;: 1799.7459690393566,
-      &quot;gamma&quot;: 0.0007642344743668849,
       &quot;oi&quot;: 6852625.0,
       &quot;volume&quot;: 67600.0
     },
@@ -3122,10 +2408,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
       &quot;option_close&quot;: 130.05,
-      &quot;iv&quot;: 0.10923081452638286,
-      &quot;abs_delta&quot;: 0.3762484326589274,
-      &quot;vega&quot;: 1752.237700576846,
-      &quot;gamma&quot;: 0.0007528242379010807,
       &quot;oi&quot;: 442780.0,
       &quot;volume&quot;: 11765.0
     },
@@ -3134,10 +2416,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
       &quot;option_close&quot;: 111.7,
-      &quot;iv&quot;: 0.10869422211888256,
-      &quot;abs_delta&quot;: 0.3388764067829384,
-      &quot;vega&quot;: 1689.2469496454912,
-      &quot;gamma&quot;: 0.0007293440253676371,
       &quot;oi&quot;: 2908685.0,
       &quot;volume&quot;: 17420.0
     },
@@ -3146,10 +2424,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
       &quot;option_close&quot;: 94.95,
-      &quot;iv&quot;: 0.10800111448371548,
-      &quot;abs_delta&quot;: 0.30247855801561957,
-      &quot;vega&quot;: 1610.9500736279438,
-      &quot;gamma&quot;: 0.0007000024967602826,
       &quot;oi&quot;: 724165.0,
       &quot;volume&quot;: 8385.0
     },
@@ -3158,10 +2432,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
       &quot;option_close&quot;: 80.15,
-      &quot;iv&quot;: 0.10739686740727103,
-      &quot;abs_delta&quot;: 0.2677538156120406,
-      &quot;vega&quot;: 1519.9102125828763,
-      &quot;gamma&quot;: 0.0006641590033806314,
       &quot;oi&quot;: 1978535.0,
       &quot;volume&quot;: 22880.0
     },
@@ -3170,10 +2440,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
       &quot;option_close&quot;: 67.25,
-      &quot;iv&quot;: 0.10691924753645306,
-      &quot;abs_delta&quot;: 0.23513765124832026,
-      &quot;vega&quot;: 1418.9988097785854,
-      &quot;gamma&quot;: 0.0006228333837443471,
       &quot;oi&quot;: 342160.0,
       &quot;volume&quot;: 12220.0
     },
@@ -3182,10 +2448,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
       &quot;option_close&quot;: 56.15,
-      &quot;iv&quot;: 0.10659524966208812,
-      &quot;abs_delta&quot;: 0.20498673838399967,
-      &quot;vega&quot;: 1311.5075325865755,
-      &quot;gamma&quot;: 0.0005774025310424883,
       &quot;oi&quot;: 2845375.0,
       &quot;volume&quot;: 30615.0
     },
@@ -3194,10 +2456,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
       &quot;option_close&quot;: 165.3,
-      &quot;iv&quot;: 0.11134840606287863,
-      &quot;abs_delta&quot;: 0.4305866376149058,
-      &quot;vega&quot;: 1813.6192349232247,
-      &quot;gamma&quot;: 0.0007643774277447149,
       &quot;oi&quot;: 2160275.0,
       &quot;volume&quot;: 38350.0
     },
@@ -3206,10 +2464,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
       &quot;option_close&quot;: 146.15,
-      &quot;iv&quot;: 0.11234338976938965,
-      &quot;abs_delta&quot;: 0.39357175701478553,
-      &quot;vega&quot;: 1775.638724435722,
-      &quot;gamma&quot;: 0.00074174192857326,
       &quot;oi&quot;: 311675.0,
       &quot;volume&quot;: 5200.0
     },
@@ -3218,10 +2472,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
       &quot;option_close&quot;: 128.35,
-      &quot;iv&quot;: 0.11309496062508753,
-      &quot;abs_delta&quot;: 0.3577692933533563,
-      &quot;vega&quot;: 1723.2503932826417,
-      &quot;gamma&quot;: 0.0007150738192638968,
       &quot;oi&quot;: 2729155.0,
       &quot;volume&quot;: 35490.0
     },
@@ -3230,10 +2480,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
       &quot;option_close&quot;: 112.0,
-      &quot;iv&quot;: 0.11368883030920435,
-      &quot;abs_delta&quot;: 0.32333589085941283,
-      &quot;vega&quot;: 1657.905514380628,
-      &quot;gamma&quot;: 0.0006843648933059907,
       &quot;oi&quot;: 265070.0,
       &quot;volume&quot;: 4095.0
     },
@@ -3242,10 +2488,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
       &quot;option_close&quot;: 98.5,
-      &quot;iv&quot;: 0.11504345941557922,
-      &quot;abs_delta&quot;: 0.29182135684875066,
-      &quot;vega&quot;: 1584.7470702813057,
-      &quot;gamma&quot;: 0.0006464631439212702,
       &quot;oi&quot;: 2345200.0,
       &quot;volume&quot;: 30680.0
     },
@@ -3254,10 +2496,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
       &quot;option_close&quot;: 86.1,
-      &quot;iv&quot;: 0.11618094075274565,
-      &quot;abs_delta&quot;: 0.26205916672218454,
-      &quot;vega&quot;: 1503.3939889987223,
-      &quot;gamma&quot;: 0.000607272571357139,
       &quot;oi&quot;: 230230.0,
       &quot;volume&quot;: 5915.0
     },
@@ -3266,10 +2504,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
       &quot;option_close&quot;: 74.1,
-      &quot;iv&quot;: 0.1166461853812118,
-      &quot;abs_delta&quot;: 0.23316403345529357,
-      &quot;vega&quot;: 1412.3914839068025,
-      &quot;gamma&quot;: 0.0005682380280536534,
       &quot;oi&quot;: 8965125.0,
       &quot;volume&quot;: 53040.0
     },
@@ -3278,10 +2512,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
       &quot;option_close&quot;: 65.05,
-      &quot;iv&quot;: 0.11830994413815106,
-      &quot;abs_delta&quot;: 0.20859163739733555,
-      &quot;vega&quot;: 1325.1132278704595,
-      &quot;gamma&quot;: 0.0005256267815372187,
       &quot;oi&quot;: 233415.0,
       &quot;volume&quot;: 4810.0
     },
@@ -3290,10 +2520,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
       &quot;option_close&quot;: 55.6,
-      &quot;iv&quot;: 0.11880475617715013,
-      &quot;abs_delta&quot;: 0.18389505128663286,
-      &quot;vega&quot;: 1227.5955112716915,
-      &quot;gamma&quot;: 0.0004849167765002625,
       &quot;oi&quot;: 878670.0,
       &quot;volume&quot;: 10530.0
     },
@@ -3302,10 +2528,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
       &quot;option_close&quot;: 47.85,
-      &quot;iv&quot;: 0.11978275551647583,
-      &quot;abs_delta&quot;: 0.16219497185962217,
-      &quot;vega&quot;: 1133.1868226020254,
-      &quot;gamma&quot;: 0.0004439693215538756,
       &quot;oi&quot;: 394355.0,
       &quot;volume&quot;: 5395.0
     },
@@ -3314,10 +2536,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
       &quot;option_close&quot;: 41.75,
-      &quot;iv&quot;: 0.12142262908403122,
-      &quot;abs_delta&quot;: 0.14378918001367913,
-      &quot;vega&quot;: 1046.1891065813033,
-      &quot;gamma&quot;: 0.000404348937823229,
       &quot;oi&quot;: 2012595.0,
       &quot;volume&quot;: 57200.0
     }
@@ -3358,6 +2576,8 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <p><code>data/backtests/v1/nifty/one_leg_buy_next_andgate_0945_1400_10_15_20_30m_rolling_2022_2026_tuned_dsp005_tp6_rev005_max2_cd15/trade_sheet_all_latest.csv</code></p>
 <p>(same notebook lock: thr 0.60/0.70, dsp0.05, TP6, rev0.05, max2, <b>cd15</b>).</p>
 <p>&nbsp;</p>
+<p>API entry bodies use <b>raw-style 22 wings</b> (no client greeks) built from <code>NIFTY_OPTION_PROCESSED</code> at the BT <code>signal_bar</code>, with <code>use_joined_features: true</code>.</p>
+<p>&nbsp;</p>
 <h3>Important lag-1 difference</h3>
 <p>&nbsp;</p>
 <table>
@@ -3390,9 +2610,115 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <p>&nbsp;</p>
 <p>API enter responses already note: <code>lag-1: treat this bar as SIGNAL; fill next minute</code>.</p>
 <p><b>Wing selection (side / wing_k / strike) and model preds match the backtest signal bar</b> when the API is allowed to enter.</p>
-<p>Premiums/returns and sometimes 2nd-entry timing differ until fill/cooldown use T+1.</p>
+<p>Premiums differ by design (fill vs signal).</p>
 <p>&nbsp;</p>
-<h3>Extended examples (more days)</h3>
+<h3>Multi-date parity (latest run — raw wings)</h3>
+<p>&nbsp;</p>
+<p>Flask test-client parity (<code>_parity_multi_date_results.json</code>, regen: <code>python _parity_multi_date.py</code>): <b>10/10</b> enter side·wing·strike, <b>10/10</b> <code>pred_p_15m</code>.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Date</th>
+<th>Signal</th>
+<th>BT side/wing/strike</th>
+<th>API action</th>
+<th>p15 BT / API</th>
+<th>prem BT (fill) / API (signal)</th>
+<th>Match</th>
+</tr>
+<tr>
+<td>2026-01-07</td>
+<td>12:02:00</td>
+<td>PE/0/26100</td>
+<td>enter PE:0</td>
+<td>0.7110 / 0.7110</td>
+<td>117.6 / 116.65</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-01-16</td>
+<td>09:55:00</td>
+<td>CE/9/26200</td>
+<td>enter CE:9</td>
+<td>0.6426 / 0.6426</td>
+<td>41.5 / 41.25</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-03-06</td>
+<td>13:02:00</td>
+<td>PE/3/24450</td>
+<td>enter PE:3</td>
+<td>0.6081 / 0.6081</td>
+<td>266.2 / 266.4</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-04-02</td>
+<td>10:31:00</td>
+<td>PE/8/21800</td>
+<td>enter PE:8</td>
+<td>0.6070 / 0.6070</td>
+<td>281.6 / 285.0</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-05-11</td>
+<td>10:04:00</td>
+<td>PE/0/23900</td>
+<td>enter PE:0</td>
+<td>0.6601 / 0.6601</td>
+<td>255.55 / 256.95</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-06-05</td>
+<td>13:59:00</td>
+<td>PE/8/22950</td>
+<td>enter PE:8</td>
+<td>0.6004 / 0.6004</td>
+<td>94.95 / 90.15</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-07-15</td>
+<td>12:56:00</td>
+<td>PE/1/24000</td>
+<td>enter PE:1</td>
+<td>0.7152 / 0.7152</td>
+<td>244.4 / 230.4</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-08-12</td>
+<td>11:05:00</td>
+<td>PE/6/24000</td>
+<td>enter PE:6</td>
+<td>0.6037 / 0.6037</td>
+<td>72.6 / 74.1</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-08-19</td>
+<td>09:49:00</td>
+<td>PE/10/23600</td>
+<td>enter PE:10</td>
+<td>0.6260 / 0.6260</td>
+<td>30.3 / 31.2</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>2026-08-20</td>
+<td>13:59:00</td>
+<td>CE/6/24550</td>
+<td>enter CE:6</td>
+<td>0.6499 / 0.6499</td>
+<td>65.85 / 66.0</td>
+<td>OK</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h3>Extended examples (more days / exits)</h3>
 <p>&nbsp;</p>
 <p>Extended live run (<code>_parity_more_examples.json</code>): compared=14, wing_match=10, pred_match=10, exit_reason_match=7.</p>
 <p>&nbsp;</p>
@@ -3549,15 +2875,8 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 </tr>
 </table>
 <p>&nbsp;</p>
-<p><b>Highlights from this run</b></p>
-<li><b>Wing + preds:</b> matched on every successful API enter (e.g. 2026-06-09 PE5 twice, 2026-07-21 PE3/PE7, 2026-07-24 CE4, 2026-08-19 PE10, 2026-08-20 CE6, 2026-05-18 CE5, 2026-05-21 PE8).</li>
-<li><b>Full match examples (wing + preds + exit_reason + fill-premium return):</b> 2026-06-09 both entries; 2026-07-21 entry1; 2026-07-24; 2026-08-19 entry1.</li>
-<li><b>2nd-entry cooldown misses:</b> e.g. 2026-08-19 i=2 signal 10:19 blocked by API (<code>free_at</code> 10:20) while BT allows fill at 10:20 (<code>fill &lt; free_at</code> is false at equality). Same pattern on 2026-05-21 i=2 / 2026-06-12 i=2.</li>
-<li><b>Exit reason diffs from lag-1 entry_spot/premium:</b> 2026-07-21 i=2 BT <code>hold_15m</code> vs API <code>rev_spot</code>.</li>
-<li><b>BT-only reason label:</b> 2026-06-12 <code>hold_15m_feat</code> vs API <code>hold_15m</code>.</li>
-<li><b>Feed window:</b> 2026-08-20 exit 14:15 may be outside API feed end (14:00) so exit call fails.</li>
-<p>&nbsp;</p>
-<p>Raw JSON: <code>_parity_more_examples.json</code> (regen: <code>python _parity_more_examples.py</code>).</p>
+<p>Raw JSON: <code>_parity_multi_date_results.json</code> · <code>_parity_more_examples.json</code></p>
+<p>Regen: <code>python _parity_multi_date.py</code> · <code>python _parity_more_examples.py</code> (server optional for multi-date; more-examples needs <code>:8088</code>).</p>
 <p>&nbsp;</p>
 <h3>2026-08-12 - matches wing selection</h3>
 <p>&nbsp;</p>
@@ -3792,6 +3111,7 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <p>&nbsp;</p>
 <h2>Quick checklist</h2>
 <p>&nbsp;</p>
+<li>[ ] Entry wings are <b>raw</b> (no <code>iv</code>/<code>delta</code>/<code>vega</code>/<code>gamma</code>) — 22 CE+PE</li>
 <li>[ ] A5 -&gt; <code>max_entries_reached</code></li>
 <li>[ ] B3 -&gt; <code>take_profit</code> and <code>premium_return_pct &gt; 0</code></li>
 <li>[ ] B-alt -&gt; <code>hold_15m</code> and <code>premium_return_pct &gt; 0</code></li>
@@ -3803,13 +3123,14 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <li>[ ] D8 -&gt; <code>andgate_not_met</code></li>
 <li>[ ] Aug-12 side/wing/strike matches backtest signal bars</li>
 <li>[ ] Aug-19 09:49 side/wing/strike matches backtest</li>
-<li>[ ] Extended parity table: wing/pred matches on successful enters</li>
+<li>[ ] Multi-date parity: wing/pred matches on successful enters</li>
 <p>&nbsp;</p>
-<p><b>Automated:</b> with <code>python app.py</code> running:</p>
+<p><b>Automated:</b></p>
 <p>&nbsp;</p>
-<pre>python _run_scenario_tests.py</pre>
+<pre>python _parity_multi_date.py          # BT vs API, several dates (test client)
+python _run_scenario_tests.py         # needs python app.py on :8088</pre>
 <p>&nbsp;</p>
-<p>Writes <code>_scenario_test_results.json</code> (A max-entries, B take-profit, C cooldown, D edges). Latest live run: <b>16/16 passed</b>.</p>
+<p>Writes <code>_parity_multi_date_results.json</code> / <code>_scenario_test_results.json</code>.</p>
 <p>&nbsp;</p>
 <p>---</p>
 <p>&nbsp;</p>
@@ -3821,6 +3142,10 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <th>Use</th>
 </tr>
 <tr>
+<td>_postman_real_enter.json</td>
+<td>Canonical full entry (22 raw wings) — A1</td>
+</tr>
+<tr>
 <td>_run_scenario_tests.py</td>
 <td>automated A/B/C/D live suite</td>
 </tr>
@@ -3829,8 +3154,12 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <td>last automated pass/fail report</td>
 </tr>
 <tr>
-<td>_postman_real_enter.json</td>
-<td>A1</td>
+<td>_parity_multi_date.py</td>
+<td>multi-date BT parity (raw wings)</td>
+</tr>
+<tr>
+<td>_parity_multi_date_results.json</td>
+<td>latest multi-date parity table</td>
 </tr>
 <tr>
 <td>_postman_scenario_a_exit1.json</td>

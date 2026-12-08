@@ -41,6 +41,18 @@ SCORED_BOOK_DIR = (
     / "scored_book_trend"
 )
 
+# Entry features built from NIFTY_OPTION_PROCESSED_* (combine_lean offline).
+# /decide loads these instead of scored-book p120 shortcuts.
+COMBINE_ENTRY_DIR = (
+    REPO_DIR
+    / "data"
+    / "features"
+    / "v1"
+    / "nifty"
+    / "combine_data_strangle_fwd_0945_1315_lean_5m"
+)
+PROCESSED_OPTION_DIR = REPO_DIR / "data" / "features" / "v1" / "nifty"
+
 MINUTE_FEED_DIR = REPO_DIR / "data" / "live_feed" / "v1" / "nifty" / "strangle_adaptive_5m_sl_minute"
 LIVE_PARQUET_DIR = REPO_DIR / "data" / "live_feed" / "v1" / "nifty" / "parquet_strangle_adaptive"
 
@@ -52,10 +64,26 @@ WRITE_LIVE_PARQUET_ON_FEED = True
 # Prediction: historical replay vs live same-day hybrid
 PREDICTION_DATA_MODE = "historical"  # or "live_hybrid" via /models/load
 
+# Weekly train cron (APScheduler). Default OFF. Also: POST /train/weekly.
 WEEKLY_TRAIN_ENABLED = False
-WEEKLY_TRAIN_DAY_OF_WEEK = "sun"
+WEEKLY_TRAIN_DAY_OF_WEEK = "sun"  # after week close
 WEEKLY_TRAIN_HOUR = 18
 WEEKLY_TRAIN_MINUTE = 0
+
+# ---------------------------------------------------------------------------
+# EOD data pipelines (Flask APScheduler cron). Default OFF.
+# ---------------------------------------------------------------------------
+# After raw options (+ PROCESSED) for the day are updated:
+# 1) Target/winrate — label latest day into target_variable_strangle_pnl_90_120_...
+#    and rebuild strangle_wing_winrate_120m.parquet (return_120m>0, leak-safe).
+# 2) Thr calibration — week60 calibrated entry probability threshold
+#    (thr_raw grid on prior 60d scored candidates → shrink/floor → thr parquet).
+# Cron: EOD_DATA_* (default Mon–Fri 18:30 Asia/Kolkata). Starts if either flag True.
+EOD_TARGET_WINRATE_ENABLED = False
+EOD_THR_CALIBRATION_ENABLED = False
+EOD_DATA_DAY_OF_WEEK = "mon-fri"
+EOD_DATA_HOUR = 18
+EOD_DATA_MINUTE = 30
 
 # Rolling train notebook (entry120 + path y_exit in one nb)
 WEEKLY_PIPELINE_NOTEBOOK = (
