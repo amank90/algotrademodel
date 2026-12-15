@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from config import BT_OUT_DIR, STRATEGY
-from feature_cache import load_scored_entries
+from feature_cache import load_scored_entries, scored_book_available
 from market_data import load_spot, load_vix
 from option_greeks import _load_processed_minute
 
@@ -75,33 +75,70 @@ def _premiums_at(
     }
 
 
-def _raw_candidates(ts: pd.Timestamp, expiry: str, wings: list[int]) -> list[dict]:
-    """Raw wings from scored-book strikes at ts + PROCESSED premiums."""
-    entries = load_scored_entries()
-    ts = pd.Timestamp(ts).floor("min")
-    sub = entries.loc[
-        (entries["Datetime"] == ts)
-        & (entries["wing_k"].astype(int).isin([int(w) for w in wings]))
-    ].copy()
-    if sub.empty:
-        sub = entries.loc[
-            (entries["Datetime"] == ts.floor("5min"))
-            & (entries["wing_k"].astype(int).isin([int(w) for w in wings]))
-        ].copy()
+def _atm_strike(spot: float) -> float:
+    step = float(STRATEGY["strike_step"])
+    return float(round(float(spot) / step) * step)
+
+
+def _wing_strikes(spot: float, wing_k: int) -> tuple[float, float]:
+    atm = _atm_strike(spot)
+    k = int(wing_k)
+    step = float(STRATEGY["strike_step"])
+    return atm - k * step, atm + k * step  # PE, CE
+
+
+def _raw_candidates_from_processed(
+    ts: pd.Timestamp, expiry: str, wings: list[int], spot: float
+) -> list[dict]:
+    """Exact ATM±k×step wings from PROCESSED (no scored_book)."""
     out: list[dict] = []
-    for _, r in sub.sort_values("wing_k").iterrows():
-        prem = _premiums_at(ts, expiry, float(r["pe_strike"]), float(r["ce_strike"]))
+    for k in wings:
+        pe_s, ce_s = _wing_strikes(spot, int(k))
+        prem = _premiums_at(ts, expiry, pe_s, ce_s)
         if prem is None:
             continue
-        out.append(
-            {
-                "wing_k": int(r["wing_k"]),
-                "pe_strike": float(r["pe_strike"]),
-                "ce_strike": float(r["ce_strike"]),
-                **prem,
-            }
-        )
+        out.append({"wing_k": int(k), "pe_strike": float(pe_s), "ce_strike": float(ce_s), **prem})
     return out
+
+
+def _raw_candidates(
+    ts: pd.Timestamp,
+    expiry: str,
+    wings: list[int],
+    *,
+    spot: float | None = None,
+) -> list[dict]:
+    """Raw wings: scored-book strikes if present, else ATM±k from PROCESSED."""
+    ts = pd.Timestamp(ts).floor("min")
+    if scored_book_available():
+        entries = load_scored_entries()
+        sub = entries.loc[
+            (entries["Datetime"] == ts)
+            & (entries["wing_k"].astype(int).isin([int(w) for w in wings]))
+        ].copy()
+        if sub.empty:
+            sub = entries.loc[
+                (entries["Datetime"] == ts.floor("5min"))
+                & (entries["wing_k"].astype(int).isin([int(w) for w in wings]))
+            ].copy()
+        out: list[dict] = []
+        for _, r in sub.sort_values("wing_k").iterrows():
+            prem = _premiums_at(ts, expiry, float(r["pe_strike"]), float(r["ce_strike"]))
+            if prem is None:
+                continue
+            out.append(
+                {
+                    "wing_k": int(r["wing_k"]),
+                    "pe_strike": float(r["pe_strike"]),
+                    "ce_strike": float(r["ce_strike"]),
+                    **prem,
+                }
+            )
+        if out:
+            return out
+    if spot is None or not np.isfinite(spot):
+        return []
+    return _raw_candidates_from_processed(ts, expiry, wings, float(spot))
 
 
 def main() -> None:

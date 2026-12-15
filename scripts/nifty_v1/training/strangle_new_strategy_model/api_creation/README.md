@@ -234,6 +234,24 @@ No HTTP trigger for the cron itself. After the day’s **raw** options are updat
 writes one OOT-Monday folder under entry `…_y120_rolling_6m` and path `…_y_exit_rolling_6m`.  
 Manual: `POST /train/weekly {"execute_notebook": false}` patches `OOT_FIRST_MONDAY` / `DATA_THROUGH` into a copy (dry-run); `true` executes (needs papermill/jupyter).
 
+#### Standalone backlog trainer (not Flask)
+
+`train_models_backlog.py` — CLI only (same idea as one-leg / `run_test_pipeline` catch-up).  
+Scans API **entry ∩ path** trees for the last complete OOT week (`lgbm_binary_pos.pkl` +
+`features.csv` + `summary.json` in both), then trains every missing week through the
+**Monday after the last completed Friday** (prediction week). Before training (and even when
+models are already current), catch-ups strangle **target** + rebuilds
+`strangle_wing_winrate_120m.parquet` (skips `TradeDate`s already present). Patches + executes
+`train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb` with `SKIP_EXISTING=True`.
+
+```bash
+cd api_creation
+python train_models_backlog.py --plan-only             # JSON plan + target pending days
+python train_models_backlog.py --dry-run               # patch notebook, do not execute
+python train_models_backlog.py                         # target/winrate catch-up + train
+python train_models_backlog.py --skip-target-catchup   # models only
+```
+
 **Entry probability thr** uses the same week60 shrink/floor as the EOD thr pipeline.  
 API serves **one flat thr per week** from `thr_week_lb60d_a070_floor075.parquet` (`p120 ≥ thr_applied`).
 
