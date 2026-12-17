@@ -220,7 +220,8 @@ def session_prepare():
             reset_entries=reset_entries,
             hydrate_up_to=feed_start_ts,
         )
-        # Warm historical path model scores for this day so /decide exit can omit p_path
+        # Optional: historical path p_path from scored_book. Missing parquet is OK —
+        # live/onthefly entry still works; exit then needs p_path or path_features.
         path_warm = warm_path_scores_for_day(trade_date)
     except Exception as e:
         return _err(str(e), 400, t0)

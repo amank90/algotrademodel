@@ -33,6 +33,10 @@ def _path_steps_path() -> Path:
     return Path(SCORED_BOOK_DIR) / "scored_path_steps_trend.parquet"
 
 
+def scored_book_available() -> bool:
+    return _entries_path().is_file() and _path_steps_path().is_file()
+
+
 def load_scored_entries(*, force: bool = False) -> pd.DataFrame:
     global _ENTRIES
     if _ENTRIES is not None and not force:
@@ -71,6 +75,20 @@ def warm_path_scores_for_day(trade_date) -> dict[str, Any]:
     Decide exit can then resolve p_path automatically without the client sending it.
     """
     td = str(pd.Timestamp(trade_date).date())
+    if not scored_book_available():
+        _DAY_PATH[td] = []
+        return {
+            "trade_date": td,
+            "n_entries": 0,
+            "n_path_steps": 0,
+            "warmed": False,
+            "skipped": True,
+            "note": (
+                "scored_book parquet not on disk — prepare continues; "
+                "historical p_path warm skipped (pass p_path or path_features on exit)"
+            ),
+            "entries_file": str(_entries_path()),
+        }
     entries = load_scored_entries()
     paths = load_scored_path_steps()
     day_entries = entries.loc[entries["Datetime"].dt.date.astype(str) == td]

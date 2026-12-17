@@ -240,3 +240,149 @@ def rebuild_wing_winrate_table(*, years: list[int] | None = None) -> dict[str, A
         "rows": int(len(out)),
         "max_trade_date": str(pd.to_datetime(out["TradeDate"]).max().date()),
     }
+
+
+def latest_labelled_trade_date() -> pd.Timestamp | None:
+    """Max TradeDate across strangle target quarter parquets."""
+    if not TARGET_DIR.is_dir():
+        return None
+    mx: pd.Timestamp | None = None
+    for fp in sorted(
+        TARGET_DIR.glob("NIFTY_TARGET_STRANGLE_PNL_90_120_HOURLY_1515_0930_1430_*_5m.parquet")
+    ):
+        try:
+            s = pd.read_parquet(fp, columns=["TradeDate"])["TradeDate"]
+        except Exception:
+            continue
+        if s.empty:
+            continue
+        cand = pd.Timestamp(pd.to_datetime(s).max()).normalize()
+        if mx is None or cand > mx:
+            mx = cand
+    return mx
+
+
+def processed_trade_dates_between(
+    start: pd.Timestamp,
+    through: pd.Timestamp,
+) -> list[pd.Timestamp]:
+    """Distinct PROCESSED session days in [start, through] inclusive."""
+    start = pd.Timestamp(start).normalize()
+    through = pd.Timestamp(through).normalize()
+    if through < start:
+        return []
+    days: set[pd.Timestamp] = set()
+    for year in range(int(start.year), int(through.year) + 1):
+        fp = NIFTY_DIR / f"NIFTY_OPTION_PROCESSED_{year}.parquet"
+        if not fp.exists():
+            continue
+        win_start = max(start, pd.Timestamp(year=year, month=1, day=1))
+        win_end = min(through, pd.Timestamp(year=year, month=12, day=31)) + pd.Timedelta(
+            days=1
+        )
+        try:
+            df = pd.read_parquet(
+                fp,
+                columns=["Datetime"],
+                filters=[
+                    ("Datetime", ">=", win_start),
+                    ("Datetime", "<", win_end),
+                ],
+                engine="pyarrow",
+            )
+        except Exception:
+            continue
+        if df.empty:
+            continue
+        for d in pd.to_datetime(df["Datetime"]).dt.normalize().unique():
+            days.add(pd.Timestamp(d).normalize())
+    return sorted(d for d in days if start <= d <= through)
+
+
+def catch_up_target_through(
+    through: str | pd.Timestamp,
+    *,
+    start_after: str | pd.Timestamp | None = None,
+    rebuild_winrate: bool = True,
+) -> dict[str, Any]:
+    """
+    Append strangle target for every PROCESSED trade day through `through`
+    that is not already labelled. Optionally rebuild wing winrate table after.
+    """
+    through_ts = pd.Timestamp(through).normalize()
+    latest = latest_labelled_trade_date()
+    if start_after is not None:
+        start = pd.Timestamp(start_after).normalize() + pd.Timedelta(days=1)
+    elif latest is not None:
+        start = latest + pd.Timedelta(days=1)
+    else:
+        start = through_ts - pd.Timedelta(days=60)
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "through": str(through_ts.date()),
+        "latest_labelled_before": None if latest is None else str(latest.date()),
+        "start": str(start.date()),
+        "wrote_days": [],
+        "skipped_days": [],
+        "failed_days": [],
+        "n_wrote": 0,
+        "n_skipped": 0,
+        "up_to_date": False,
+    }
+
+    if start > through_ts:
+        result["up_to_date"] = True
+        result["note"] = (
+            f"target already through {latest.date() if latest is not None else 'n/a'} "
+            f"(>= {through_ts.date()}) — nothing to label"
+        )
+        if rebuild_winrate:
+            result["wing_winrate"] = rebuild_wing_winrate_table()
+        return result
+
+    candidates = processed_trade_dates_between(start, through_ts)
+    result["n_candidates"] = len(candidates)
+    if not candidates:
+        result["up_to_date"] = True
+        result["note"] = (
+            f"no PROCESSED trade days in [{start.date()}, {through_ts.date()}] "
+            "— nothing to label"
+        )
+        if rebuild_winrate:
+            result["wing_winrate"] = rebuild_wing_winrate_table()
+        return result
+
+    for day in candidates:
+        day_res = update_target_for_day(trade_date=day)
+        entry = {
+            "trade_date": str(day.date()),
+            "wrote": bool(day_res.get("wrote")),
+            "skipped": bool(day_res.get("skipped")),
+            "note": day_res.get("note"),
+            "labelled_rows": day_res.get("labelled_rows", 0),
+        }
+        if not day_res.get("ok", True):
+            result["ok"] = False
+            result["failed_days"].append(entry)
+        elif day_res.get("wrote"):
+            result["wrote_days"].append(entry)
+            result["n_wrote"] += 1
+        else:
+            result["skipped_days"].append(entry)
+            result["n_skipped"] += 1
+
+    latest_after = latest_labelled_trade_date()
+    result["latest_labelled_after"] = (
+        None if latest_after is None else str(latest_after.date())
+    )
+    result["up_to_date"] = (
+        latest_after is not None and latest_after >= through_ts
+    ) or (result["n_wrote"] == 0 and result["ok"] and not result["failed_days"])
+    result["note"] = (
+        f"labelled {result['n_wrote']} new day(s) through {through_ts.date()}; "
+        f"skipped {result['n_skipped']} (already present or no rows)"
+    )
+    if rebuild_winrate and (result["n_wrote"] > 0 or True):
+        result["wing_winrate"] = rebuild_wing_winrate_table()
+    return result

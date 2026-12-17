@@ -302,6 +302,24 @@ Idempotent: no latest data → neither step rewrites files; no duplicate bars / 
 - Validate vs pipeline outputs: `GET /train/validate` (or `python validate_train_pipeline.py`)
 - Serving note: `MODEL_DIR` still points at the prod rolling tree; promote/copy new weeks or retarget `MODEL_DIR` to serve pipeline weeks
 
+#### Standalone backlog trainer (not Flask)
+
+`train_models_backlog.py` — CLI only. Scans API `MODEL_DIR` for the last complete OOT week
+(`10m/15m/20m/30m` each with `lgbm_binary_pos.pkl`), then trains every missing week through the
+**Monday after the last completed Friday** (prediction week). Before training (and even when
+models are already current), it catch-ups **PROCESSED** from raw and appends any missing days
+into the next_nearest **target** parquet (skips `TradeDate`s already present — no duplicates).
+Uses the same pipeline notebook as weekly train, patched for from-raw combine + joined-cache
+rebuild, writing into `MODEL_DIR`. If models + target already through `data_through` → no-op.
+
+```bash
+cd api_creation
+python train_models_backlog.py --plan-only          # JSON plan + target pending days
+python train_models_backlog.py --dry-run            # patch notebook, do not execute
+python train_models_backlog.py                      # PROCESSED/target catch-up + train
+python train_models_backlog.py --skip-target-catchup  # models only
+```
+
 ```json
 POST /feed/minute
 {
