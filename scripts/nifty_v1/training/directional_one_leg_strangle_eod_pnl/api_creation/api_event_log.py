@@ -1,4 +1,6 @@
-"""Append-only API event log for model load, prepare, entry, exit, and failures.
+"""Append-only API event log for model load, prepare, feed, decide, entry, exit, and failures.
+
+Each recorded hit stores the request body as input and the JSON response as output.
 
 Files are maintained under data/api_logs/v1/nifty/directional_buy/:
   events.jsonl  one JSON object per event
@@ -110,6 +112,8 @@ def record_response(
         "status": int(status),
         "latency_ms": payload.get("latency_ms"),
         "error": None if ok else (payload.get("error") or payload),
+        "input": body,
+        "output": payload,
     }
 
     if path == "/models/load":
@@ -130,6 +134,18 @@ def record_response(
     if path in ("/session/prepare", "/session/reset"):
         event = "session_reset" if path.endswith("/reset") else "session_prepare"
         log_event(event, ok=ok, detail={**base, **_slim_prepare(payload, body)})
+        return
+
+    if path == "/feed/minute":
+        log_event(
+            "feed" if ok else "feed_failure",
+            ok=ok,
+            detail={
+                **base,
+                "datetime": payload.get("datetime") or body.get("datetime"),
+                "expiry": body.get("expiry"),
+            },
+        )
         return
 
     if path != "/decide":
@@ -193,3 +209,5 @@ def record_response(
                 "entries_remaining": result.get("entries_remaining"),
             },
         )
+        return
+    log_event("decide", ok=True, detail=detail)

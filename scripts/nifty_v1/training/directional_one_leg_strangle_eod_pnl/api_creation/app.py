@@ -83,9 +83,11 @@ def _err(msg: str, status: int = 400, t0: float | None = None):
 
 @app.after_request
 def _log_important_hit(resp):
-    """Keep an append-only log of load, prepare, entry, exit, reentry, and failures."""
+    """Keep an append-only log of load, prepare, feed, decide, entry, exit, reentry, and failures."""
     try:
-        if request.path in ("/models/load", "/session/prepare", "/session/reset", "/decide"):
+        if request.path in ("/models/load", "/session/prepare", "/session/reset", "/decide") or (
+            request.method == "POST" and request.path == "/feed/minute"
+        ):
             body = request.get_json(silent=True) or {}
             payload = resp.get_json(silent=True) or {}
             record_response(
