@@ -2,13 +2,15 @@
 <head><meta charset='utf-8'>
 <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
 <style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;}h1{font-size:18pt;}h2{font-size:14pt;}h3{font-size:12pt;}pre{font-family:Consolas,monospace;font-size:8pt;background:#f3f3f3;padding:8px;white-space:pre-wrap;word-wrap:break-word;}table{border-collapse:collapse;width:100%;margin:8px 0;}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top;}code{font-family:Consolas,monospace;}</style></head><body>
-<h1>API testing guide - AND-gate live Flask (<code>:8088</code>)</h1>
+<h1>API testing guide - AND-gate live Flask (<code>:8088</code> / live <code>:8101</code>)</h1>
 <p>&nbsp;</p>
 <p>Verified against strategy lock</p>
 <p><code>backtest_andgate_..._tuned_dsp005_tp6_rev005_max2_cd15</code></p>
 <p>(<b>max 2 entries/day | 15m re-entry cooldown | TP +6% | hold 15m | rev 0.05%</b>).</p>
 <p>&nbsp;</p>
-<p>Base URL: <code>http://127.0.0.1:8088</code></p>
+<p><b>Live VM:</b> <code>http://34.93.14.93:8101</code></p>
+<p><b>Local Flask:</b> <code>http://127.0.0.1:8088</code></p>
+<p>Base URL for the captured examples below: <code>http://127.0.0.1:8088</code> (same paths on the live VM).</p>
 <p>All <code>/decide</code> bodies below are <b>full JSON</b> (22 wings where required). Matching fixtures also live next to this file as <code>_postman_*.json</code>.</p>
 <p>Each step shows <b>Input</b> then the captured live <b>Output</b> immediately below (from <code>_api_scenario_outputs.json</code>).</p>
 <p>&nbsp;</p>
@@ -22,16 +24,46 @@
 <p>Required per wing: <code>side</code>, <code>wing_k</code>, <code>strike</code> (or <code>StrikePrice</code>), <code>option_close</code> (or <code>Close</code>), <code>oi</code> / <code>OpenInterest</code>, <code>volume</code> / <code>Volume</code>.</p>
 <p>Canonical full entry body: <code>_postman_real_enter.json</code> (CE+PE <code>wing_k</code> 0..10 = <b>22 wings</b>).</p>
 <p>&nbsp;</p>
+<h3>Cron jobs (APScheduler — all default OFF)</h3>
+<p>&nbsp;</p>
+<p>Timezone <b>Asia/Kolkata</b>. No HTTP trigger for the cron itself (manual: <code>POST /train/weekly</code>, <code>POST /data/parquet/compact</code>, …). Status: <code>GET /data/source</code> → <code>eod_data</code> / <code>weekly_train</code>.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Job</th>
+<th>Flag(s) in config.py</th>
+<th>Default schedule</th>
+<th>Does</th>
+</tr>
+<tr>
+<td>eod_data_refresh</td>
+<td>EOD_PROCESSED_ENABLED and/or EOD_TARGET_ENABLED</td>
+<td>Mon–Fri 18:30</td>
+<td>Append new raw option minutes into NIFTY_OPTION_PROCESSED_{year}; append latest day into target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400 (for wing_winrate_*). Idempotent / skip if already present.</td>
+</tr>
+<tr>
+<td>weekly_train</td>
+<td>WEEKLY_TRAIN_ENABLED</td>
+<td>Sun 18:00</td>
+<td>Compact live parquet → materialize hybrid overlay → execute patched pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb.</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><b>External (not this API):</b> promoting live day parquet into canonical raw spot/options.</p>
+<p>&nbsp;</p>
+<p>See <code>README.md</code> → <b>Cron jobs</b> for full detail.</p>
+<p>&nbsp;</p>
 <p>---</p>
 <p>&nbsp;</p>
 <h2>0) Start server</h2>
 <p>&nbsp;</p>
 <pre>cd api_creation
-python app.py</pre>
+python app.py                 # local http://127.0.0.1:8088
+# live VM: http://34.93.14.93:8101</pre>
 <p>&nbsp;</p>
 <p>Use <b>Postman</b> <code>POST</code> + <code>Content-Type: application/json</code>.</p>
 <p>&nbsp;</p>
-<p><b>Do not</b> re-call <code>/session/prepare</code> mid-scenario unless you want a clean day - same-day prepare keeps <code>entries_today</code> unless <code>reset_entries: true</code> or <code>/session/reset</code>.</p>
+<p><b>Do not</b> re-call <code>/session/prepare</code> mid-scenario unless you want a clean day. Same-day prepare keeps <code>entries_today</code> unless you send <code>&quot;reset_entries&quot;: true</code>.</p>
 <p>&nbsp;</p>
 <p>Prefer pasting <code>entry_details</code> from each <b>enter</b> response into the next <b>exit</b> body.</p>
 <p>&nbsp;</p>
@@ -156,7 +188,7 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 </tr>
 <tr>
 <td>A0</td>
-<td>load + reset</td>
+<td>load + prepare (reset_entries: true)</td>
 <td>ok</td>
 </tr>
 <tr>
@@ -196,11 +228,12 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
   &quot;week&quot;: &quot;2026-08-10&quot;
 }</pre>
 <p>&nbsp;</p>
-<pre>POST /session/reset</pre>
+<pre>POST /session/prepare</pre>
 <p>&nbsp;</p>
 <pre>{
   &quot;trade_date&quot;: &quot;2026-08-12&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;reset_entries&quot;: true
 }</pre>
 <p>&nbsp;</p>
 <h3>A1 - entry #1 (full)</h3>
@@ -1016,7 +1049,7 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 </tr>
 <tr>
 <td>B0</td>
-<td>load + reset</td>
+<td>load + prepare (reset_entries: true)</td>
 <td>ok</td>
 </tr>
 <tr>
@@ -1046,11 +1079,12 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
   &quot;week&quot;: &quot;2026-08-17&quot;
 }</pre>
 <p>&nbsp;</p>
-<pre>POST /session/reset</pre>
+<pre>POST /session/prepare</pre>
 <p>&nbsp;</p>
 <pre>{
   &quot;trade_date&quot;: &quot;2026-08-19&quot;,
-  &quot;expiry&quot;: &quot;2026-09-01&quot;
+  &quot;expiry&quot;: &quot;2026-09-01&quot;,
+  &quot;reset_entries&quot;: true
 }</pre>
 <p>&nbsp;</p>
 <h3>B1 - entry (full)</h3>
@@ -1860,11 +1894,11 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <p>&nbsp;</p>
 <h2>Scenario D - edge cases</h2>
 <p>&nbsp;</p>
-<p>Run each after a valid <code>/models/load</code>. Unless noted, also <code>/session/reset</code> for the trade date used in the body.</p>
+<p>Run each after a valid <code>/models/load</code>. Unless noted, also <code>/session/prepare</code> with <code>&quot;reset_entries&quot;: true</code> for the trade date used in the body.</p>
 <p>&nbsp;</p>
 <h3>D1 - decide without prepare</h3>
 <p>&nbsp;</p>
-<p>Skip prepare/reset. <code>POST /decide</code> with Scenario A entry body (A1).</p>
+<p>Skip prepare. <code>POST /decide</code> with Scenario A entry body (A1).</p>
 <p>&nbsp;</p>
 <p><b>Expected:</b> HTTP <b>400</b> - <code>/session/prepare</code> mandatory.</p>
 <p>&nbsp;</p>
@@ -2342,11 +2376,12 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
   &quot;week&quot;: &quot;2026-08-10&quot;
 }</pre>
 <p>&nbsp;</p>
-<pre>POST /session/reset</pre>
+<pre>POST /session/prepare</pre>
 <p>&nbsp;</p>
 <pre>{
   &quot;trade_date&quot;: &quot;2026-08-12&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;
+  &quot;expiry&quot;: &quot;2026-08-25&quot;,
+  &quot;reset_entries&quot;: true
 }</pre>
 <p>&nbsp;</p>
 <pre>POST /decide</pre>

@@ -20,18 +20,29 @@ def _atomic_write_parquet(df: pd.DataFrame, path: Path) -> None:
     tmp.replace(path)
 
 
-def _upsert(path: Path, new_df: pd.DataFrame, ts_col: str) -> None:
+def _upsert(path: Path, new_df: pd.DataFrame, ts_col: str | list[str]) -> None:
     new_df = new_df.copy()
-    new_df[ts_col] = pd.to_datetime(new_df[ts_col])
+    key_cols = [ts_col] if isinstance(ts_col, str) else list(ts_col)
+    sort_col = key_cols[0]
+    for col in key_cols:
+        if col in ("Datetime", "Date", "ExpiryDate"):
+            new_df[col] = pd.to_datetime(new_df[col])
     if path.is_file():
         old = pd.read_parquet(path)
-        old[ts_col] = pd.to_datetime(old[ts_col])
-        keys = set(new_df[ts_col].tolist())
-        old = old.loc[~old[ts_col].isin(keys)]
+        for col in key_cols:
+            if col in ("Datetime", "Date", "ExpiryDate") and col in old.columns:
+                old[col] = pd.to_datetime(old[col])
+        if all(col in old.columns for col in key_cols):
+            old_keys = old[key_cols].astype(str).agg("|".join, axis=1)
+            new_keys = set(new_df[key_cols].astype(str).agg("|".join, axis=1))
+            old = old.loc[~old_keys.isin(new_keys)]
+        else:
+            keys = set(new_df[sort_col].tolist())
+            old = old.loc[~old[sort_col].isin(keys)]
         out = pd.concat([old, new_df], ignore_index=True)
     else:
         out = new_df
-    _atomic_write_parquet(out.sort_values(ts_col).reset_index(drop=True), path)
+    _atomic_write_parquet(out.sort_values(sort_col).reset_index(drop=True), path)
 
 
 def append_minute(
@@ -46,6 +57,7 @@ def append_minute(
     ce_strike: float | None = None,
     spot_high: float | None = None,
     spot_low: float | None = None,
+    candidates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     ts = pd.Timestamp(datetime).floor("min")
     td = ts.date()
@@ -103,8 +115,33 @@ def append_minute(
                     "Spot_Close": float(spot_close),
                 }
             )
+        for c in candidates or []:
+            try:
+                rows.append(
+                    {
+                        "Datetime": ts,
+                        "ExpiryDate": exp,
+                        "StrikePrice": float(c["pe_strike"]),
+                        "CE_PE": "PE",
+                        "Option_Close": float(c["pe_close"]),
+                        "Spot_Close": float(spot_close),
+                    }
+                )
+                rows.append(
+                    {
+                        "Datetime": ts,
+                        "ExpiryDate": exp,
+                        "StrikePrice": float(c["ce_strike"]),
+                        "CE_PE": "CE",
+                        "Option_Close": float(c["ce_close"]),
+                        "Spot_Close": float(spot_close),
+                    }
+                )
+            except Exception:
+                continue
         if rows:
-            _upsert(opt_fp, pd.DataFrame(rows), "Datetime")
+            # Keep every quoted strike at this minute. A missing wing is not filled.
+            _upsert(opt_fp, pd.DataFrame(rows), ["Datetime", "ExpiryDate", "StrikePrice", "CE_PE"])
     return {
         "ok": True,
         "trade_date": str(td),

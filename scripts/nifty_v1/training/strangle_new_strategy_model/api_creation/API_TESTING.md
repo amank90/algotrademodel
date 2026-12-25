@@ -1,10 +1,12 @@
-# API testing guide — short-strangle week60 + 5m SL (`:8089`)
+# API testing guide — short-strangle week60 + 5m SL (`:8089` / live `:8102`)
 
 Verified against strategy lock  
 `backtest_strangle_month_adaptive_5m_sl` tag **`b072_a070_lb60_w1234_sr5`**  
 (**week60 thr | wings 1–4 | path exit &lt;0.45 | 5m SL −4% | max 2/day | 15m cooldown**).
 
-Base URL: `http://127.0.0.1:8089`  
+**Live VM:** `http://34.93.14.93:8102`  
+**Local Flask:** `http://127.0.0.1:8089`  
+Base URL for the captured examples below: `http://127.0.0.1:8089` (same paths on the live VM).  
 Each step shows **Input** then the captured live **Output** (from `_api_scenario_outputs.json`).  
 Re-capture: `python _capture_api_outputs.py` then `python _gen_api_testing_md.py`.  
 Word copies: `python _md_to_doc.py` → `API_TESTING.docx` + `API_TESTING.doc`.
@@ -43,12 +45,13 @@ See `README.md` → **Cron jobs** for full paths and formulas.
 
 ```bash
 cd algotrademodel/scripts/nifty_v1/training/strangle_new_strategy_model/api_creation
-python app.py
+python app.py                 # local http://127.0.0.1:8089
+# live VM: http://34.93.14.93:8102
 ```
 
 Use Postman `POST` + `Content-Type: application/json`.  
 Prefer pasting `entry_details` from each **enter** into the next **exit** body.  
-Do not re-call `/session/prepare` mid-scenario unless you want a clean day (`/session/reset` or `reset_entries: true`).
+Do not re-call `/session/prepare` mid-scenario unless you want a clean day (`"reset_entries": true`).
 
 ---
 
@@ -81,7 +84,7 @@ Not called if hard SL already hit, or before first pred clock.
 
 ### How is `p_path` determined? (do **not** pass it for historical)
 
-`/session/prepare` and `/session/reset` warm that day’s rows from  
+`/session/prepare` warms that day’s rows from  
 `scored_path_steps_trend.parquet` (`path_scores_warmed` in the prepare response).
 
 On a path checkpoint, `/decide` exit resolves probability in this order:
@@ -220,10 +223,10 @@ POST /models/load
 ---
 ## 2) Prepare session (warms path scores)
 
-`/session/reset` = prepare with entries wipe. Also warms that day’s scored path `p_path` rows (`path_scores_warmed` in output). `trade_date` must sit in the loaded week Mon–Fri.
+`POST /session/prepare` with `"reset_entries": true` prepares the day and wipes entries. Also warms that day’s scored path `p_path` rows (`path_scores_warmed` in output). `trade_date` must sit in the loaded week Mon–Fri.
 
 ```http
-POST /session/reset
+POST /session/prepare
 ```
 
 ### Input
@@ -1561,7 +1564,7 @@ POST /decide
 ---
 ## 10) Enter 09:45 (setup for path latch)
 
-Reset + enter @ 09:45 so first path pred is **11:45** (scored latch day).
+Prepare with `"reset_entries": true`, then enter @ 09:45 so first path pred is **11:45** (scored latch day).
 
 ```http
 POST /decide

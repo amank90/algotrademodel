@@ -243,13 +243,15 @@ def _fmt_more_table(mp: dict) -> str:
 
 more_parity_md = _fmt_more_table(more_parity) if more_parity else "_Run `python _parity_more_examples.py` to generate._"
 
-md = f"""# API testing guide - AND-gate live Flask (`:8088`)
+md = f"""# API testing guide - AND-gate live Flask (`:8088` / live `:8101`)
 
 Verified against strategy lock  
 `backtest_andgate_..._tuned_dsp005_tp6_rev005_max2_cd15`  
 (**max 2 entries/day | 15m re-entry cooldown | TP +6% | hold 15m | rev 0.05%**).
 
-Base URL: `http://127.0.0.1:8088`  
+**Live VM:** `http://34.93.14.93:8101`  
+**Local Flask:** `http://127.0.0.1:8088`  
+Base URL for the captured examples below: `http://127.0.0.1:8088` (same paths on the live VM).  
 All `/decide` bodies below are **full JSON** (22 wings where required). Matching fixtures also live next to this file as `_postman_*.json`.  
 Each step shows **Input** then the captured live **Output** immediately below (from `_api_scenario_outputs.json`).
 
@@ -269,7 +271,8 @@ Canonical full entry body: `_postman_real_enter.json` (CE+PE `wing_k` 0..10 = **
 
 ```bash
 cd api_creation
-python app.py
+python app.py                 # local http://127.0.0.1:8088
+# live VM: http://34.93.14.93:8101
 ```
 
 Use **Postman** `POST` + `Content-Type: application/json`.

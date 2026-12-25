@@ -82,8 +82,8 @@ def build_entry(ts: str, expiry: str) -> dict:
                     "volume": float(row["Volume"]) if np.isfinite(row["Volume"]) else 0.0,
                 }
             )
-    if len(wings) < 22:
-        raise RuntimeError(f"incomplete wings at {ts}: {len(wings)}")
+    if not wings:
+        raise RuntimeError(f"no exact wings at {ts}")
     return {
         "mode": "entry",
         "use_joined_features": True,

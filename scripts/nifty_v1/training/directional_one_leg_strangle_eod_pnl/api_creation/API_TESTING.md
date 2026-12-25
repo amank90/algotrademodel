@@ -1,22 +1,73 @@
-# API testing guide - AND-gate live Flask (`:8088`)
+# Directional buy API testing guide (`:8088` / live `:8101`)
+
+This guide is for the **directional buy** strategy: buy one CE or PE on the **next-nearest** Nifty expiry.
 
 Verified against strategy lock  
 `backtest_andgate_..._tuned_dsp005_tp6_rev005_max2_cd15`  
 (**max 2 entries/day | 15m re-entry cooldown | TP +6% | hold 15m | rev 0.05%**).
 
-Base URL: `http://127.0.0.1:8088`  
+**Live VM:** `http://34.93.14.93:8101`  
+**Local Flask:** `http://127.0.0.1:8088`  
+Base URL for the captured examples below: `http://127.0.0.1:8088` (same paths on the live VM).  
 All `/decide` bodies below are **full JSON** (22 wings where required). Matching fixtures also live next to this file as `_postman_*.json`.  
 Each step shows **Input** then the captured live **Output** immediately below (from `_api_scenario_outputs.json`).
 
+### Live clock (Asia/Kolkata)
+
+| Time | Call |
+|------|------|
+| **09:30** | `POST /models/load` then `POST /session/prepare` with `"reset_entries": true` |
+| **09:45 → 14:00** | `POST /decide` every minute (`/feed/minute` too in `live_hybrid`) |
+| After **14:00** | `/decide` is outside the API window |
+
+`/decide` accepts `datetime` from **09:45 through 14:00** inclusive. Entry uses the same window.
+
+### Which expiry to pass
+
+Directional buy always uses the **next-nearest** weekly expiry. Pass that date as `expiry`, and send wings from **that** contract. Nifty weekly expiry is Tuesday (holiday → previous trading day).
+
+| Trade date | Day | Nearest | **Pass `expiry`** | Contract |
+|------------|-----|---------|-------------------|----------|
+| 2026-12-21 | Mon | 2026-12-22 | **2026-12-29** | 29 Dec |
+| **2026-12-22** | **Tue expiry** | 2026-12-22 | **2026-12-29** | **29 Dec** |
+| 2026-12-23 | Wed | 2026-12-29 | **2027-01-05** | 5 Jan |
+| 2026-08-12 | Wed | 2026-08-18 | **2026-08-25** | 25 Aug |
+| 2026-08-19 | Wed | 2026-08-25 | **2026-09-01** | 1 Sep |
+
+On **Tuesday 22 Dec 2026**, 22 Dec is itself expiry. Skip that series and use **29 Dec 2026**.
+
 ### Wing wire format (raw options — no client greeks)
 
-Entry / feed wings must look like the raw option tape (price + OI + volume). **Do not pass IV/delta/vega/gamma** — the API strips any client greeks and fills them from:
+Entry / feed wings need price only. **Do not pass IV/delta/vega/gamma** — the API strips any client greeks and fills them from:
 
 - **`historical`:** `NIFTY_OPTION_PROCESSED_*` at that minute (fallback: Black–Scholes compute)
 - **`live_hybrid`:** Black–Scholes compute on the fly from `spot_close` + `option_close`
 
-Required per wing: `side`, `wing_k`, `strike` (or `StrikePrice`), `option_close` (or `Close`), `oi` / `OpenInterest`, `volume` / `Volume`.  
+Required per wing: `side`, `wing_k`, `strike` (or `StrikePrice`), `option_close` (or `Close`).  
+`oi` / `volume` are **not required** and are unused by the directional-buy model.  
 Canonical full entry body: `_postman_real_enter.json` (CE+PE `wing_k` 0..10 = **22 wings**).
+
+### Failed entry returns `no_entry`, not `hold`
+
+If `/decide` tries to enter and no trade opens, `result.action` is **`no_entry`**. `hold` is only for an open trade that has not hit TP / rev / 15m yet.
+
+Example: entry attempt at `2026-08-12 14:00` with the 22-wing body in **D8** returns:
+
+```json
+{
+  "action": "no_entry",
+  "reason": "andgate_not_met",
+  "n_candidates": 22,
+  "n_exact_atm_wings": 22,
+  "n_wings_in": 22,
+  "entries_today": 0,
+  "entries_remaining": 2,
+  "max_entries_per_day": 2,
+  "week": "2026-08-10"
+}
+```
+
+Other `no_entry` reasons: `outside_entry_window`, `max_entries_reached`, `in_cooldown_period`, `already_in_trade`.
 
 ### Cron jobs (APScheduler — all default OFF)
 
@@ -37,12 +88,13 @@ See `README.md` → **Cron jobs** for full detail.
 
 ```bash
 cd api_creation
-python app.py
+python app.py                 # local http://127.0.0.1:8088
+# live VM: http://34.93.14.93:8101
 ```
 
 Use **Postman** `POST` + `Content-Type: application/json`.
 
-**Do not** re-call `/session/prepare` mid-scenario unless you want a clean day - same-day prepare keeps `entries_today` unless `reset_entries: true` or `/session/reset`.
+**Do not** re-call `/session/prepare` mid-scenario unless you want a clean day. Same-day prepare keeps `entries_today` unless you send `"reset_entries": true`.
 
 Prefer pasting `entry_details` from each **enter** response into the next **exit** body.
 
@@ -116,7 +168,7 @@ Full 22-wing body: `_postman_feed_minute.json`.
   "spot_low": 24096.3,
   "vix_close": 11.49,
   "update_session": true,
-  "wings": [ "/* CE/PE wing_k 0..10 with oi+volume — see _postman_feed_minute.json */" ]
+  "wings": [ "/* CE/PE wing_k 0..10: side, wing_k, strike, option_close — see _postman_feed_minute.json */" ]
 }
 ```
 
@@ -159,7 +211,7 @@ GET /feed/minute?datetime=2026-08-19 10:05:00
 
 | Step | Call | Expected |
 |------|------|----------|
-| A0 | load + reset | `ok` |
+| A0 | load + prepare (`reset_entries`: true) | `ok` |
 | A1 | enter 11:05 | `action=enter`, PE6 @ ~74.1, `entries_today=1` |
 | A2 | exit 11:21 | `action=exit`, `entries_today=1` |
 | A3 | enter 13:43 | `action=enter`, PE8 @ ~53.8, `entries_today=2` |
@@ -181,13 +233,14 @@ POST /models/load
 ```
 
 ```http
-POST /session/reset
+POST /session/prepare
 ```
 
 ```json
 {
   "trade_date": "2026-08-12",
-  "expiry": "2026-08-25"
+  "expiry": "2026-08-25",
+  "reset_entries": true
 }
 ```
 
@@ -214,177 +267,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 255.6,
-      "oi": 1181830.0,
-      "volume": 21905.0
+      "option_close": 255.6
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 225.6,
-      "oi": 211120.0,
-      "volume": 8645.0
+      "option_close": 225.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 198.0,
-      "oi": 1619345.0,
-      "volume": 32175.0
+      "option_close": 198.0
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 173.8,
-      "oi": 290355.0,
-      "volume": 11570.0
+      "option_close": 173.8
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 151.65,
-      "oi": 6852625.0,
-      "volume": 67600.0
+      "option_close": 151.65
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 130.05,
-      "oi": 442780.0,
-      "volume": 11765.0
+      "option_close": 130.05
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 111.7,
-      "oi": 2908685.0,
-      "volume": 17420.0
+      "option_close": 111.7
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 94.95,
-      "oi": 724165.0,
-      "volume": 8385.0
+      "option_close": 94.95
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 80.15,
-      "oi": 1978535.0,
-      "volume": 22880.0
+      "option_close": 80.15
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 67.25,
-      "oi": 342160.0,
-      "volume": 12220.0
+      "option_close": 67.25
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 56.15,
-      "oi": 2845375.0,
-      "volume": 30615.0
+      "option_close": 56.15
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 165.3,
-      "oi": 2160275.0,
-      "volume": 38350.0
+      "option_close": 165.3
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 146.15,
-      "oi": 311675.0,
-      "volume": 5200.0
+      "option_close": 146.15
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 128.35,
-      "oi": 2729155.0,
-      "volume": 35490.0
+      "option_close": 128.35
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 112.0,
-      "oi": 265070.0,
-      "volume": 4095.0
+      "option_close": 112.0
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 98.5,
-      "oi": 2345200.0,
-      "volume": 30680.0
+      "option_close": 98.5
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 86.1,
-      "oi": 230230.0,
-      "volume": 5915.0
+      "option_close": 86.1
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 74.1,
-      "oi": 8965125.0,
-      "volume": 53040.0
+      "option_close": 74.1
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 65.05,
-      "oi": 233415.0,
-      "volume": 4810.0
+      "option_close": 65.05
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 55.6,
-      "oi": 878670.0,
-      "volume": 10530.0
+      "option_close": 55.6
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 47.85,
-      "oi": 394355.0,
-      "volume": 5395.0
+      "option_close": 47.85
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 41.75,
-      "oi": 2012595.0,
-      "volume": 57200.0
+      "option_close": 41.75
     }
   ]
 }
@@ -522,177 +531,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 243.85,
-      "oi": 1573715.0,
-      "volume": 7410.0
+      "option_close": 243.85
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 215.2,
-      "oi": 337155.0,
-      "volume": 715.0
+      "option_close": 215.2
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 189.3,
-      "oi": 2049320.0,
-      "volume": 19565.0
+      "option_close": 189.3
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 164.8,
-      "oi": 309465.0,
-      "volume": 1300.0
+      "option_close": 164.8
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 142.4,
-      "oi": 7174700.0,
-      "volume": 23270.0
+      "option_close": 142.4
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 122.05,
-      "oi": 489515.0,
-      "volume": 715.0
+      "option_close": 122.05
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 103.9,
-      "oi": 2978105.0,
-      "volume": 3770.0
+      "option_close": 103.9
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 88.3,
-      "oi": 786110.0,
-      "volume": 65.0
+      "option_close": 88.3
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 74.05,
-      "oi": 2165215.0,
-      "volume": 3185.0
+      "option_close": 74.05
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 61.65,
-      "oi": 367835.0,
-      "volume": 20995.0
+      "option_close": 61.65
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 51.55,
-      "oi": 3142165.0,
-      "volume": 2340.0
+      "option_close": 51.55
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 164.3,
-      "oi": 2409680.0,
-      "volume": 8320.0
+      "option_close": 164.3
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 144.3,
-      "oi": 311350.0,
-      "volume": 1950.0
+      "option_close": 144.3
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 126.0,
-      "oi": 2814695.0,
-      "volume": 7540.0
+      "option_close": 126.0
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 110.25,
-      "oi": 269360.0,
-      "volume": 520.0
+      "option_close": 110.25
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 96.6,
-      "oi": 2436200.0,
-      "volume": 6045.0
+      "option_close": 96.6
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 82.65,
-      "oi": 261495.0,
-      "volume": 1235.0
+      "option_close": 82.65
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 71.8,
-      "oi": 8679320.0,
-      "volume": 9620.0
+      "option_close": 71.8
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 62.7,
-      "oi": 248170.0,
-      "volume": 2795.0
+      "option_close": 62.7
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 53.8,
-      "oi": 912600.0,
-      "volume": 3315.0
+      "option_close": 53.8
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 46.35,
-      "oi": 433680.0,
-      "volume": 3445.0
+      "option_close": 46.35
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 39.85,
-      "oi": 2308280.0,
-      "volume": 4810.0
+      "option_close": 39.85
     }
   ]
 }
@@ -830,177 +795,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 255.6,
-      "oi": 1181830.0,
-      "volume": 21905.0
+      "option_close": 255.6
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 225.6,
-      "oi": 211120.0,
-      "volume": 8645.0
+      "option_close": 225.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 198.0,
-      "oi": 1619345.0,
-      "volume": 32175.0
+      "option_close": 198.0
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 173.8,
-      "oi": 290355.0,
-      "volume": 11570.0
+      "option_close": 173.8
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 151.65,
-      "oi": 6852625.0,
-      "volume": 67600.0
+      "option_close": 151.65
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 130.05,
-      "oi": 442780.0,
-      "volume": 11765.0
+      "option_close": 130.05
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 111.7,
-      "oi": 2908685.0,
-      "volume": 17420.0
+      "option_close": 111.7
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 94.95,
-      "oi": 724165.0,
-      "volume": 8385.0
+      "option_close": 94.95
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 80.15,
-      "oi": 1978535.0,
-      "volume": 22880.0
+      "option_close": 80.15
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 67.25,
-      "oi": 342160.0,
-      "volume": 12220.0
+      "option_close": 67.25
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 56.15,
-      "oi": 2845375.0,
-      "volume": 30615.0
+      "option_close": 56.15
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 165.3,
-      "oi": 2160275.0,
-      "volume": 38350.0
+      "option_close": 165.3
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 146.15,
-      "oi": 311675.0,
-      "volume": 5200.0
+      "option_close": 146.15
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 128.35,
-      "oi": 2729155.0,
-      "volume": 35490.0
+      "option_close": 128.35
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 112.0,
-      "oi": 265070.0,
-      "volume": 4095.0
+      "option_close": 112.0
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 98.5,
-      "oi": 2345200.0,
-      "volume": 30680.0
+      "option_close": 98.5
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 86.1,
-      "oi": 230230.0,
-      "volume": 5915.0
+      "option_close": 86.1
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 74.1,
-      "oi": 8965125.0,
-      "volume": 53040.0
+      "option_close": 74.1
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 65.05,
-      "oi": 233415.0,
-      "volume": 4810.0
+      "option_close": 65.05
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 55.6,
-      "oi": 878670.0,
-      "volume": 10530.0
+      "option_close": 55.6
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 47.85,
-      "oi": 394355.0,
-      "volume": 5395.0
+      "option_close": 47.85
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 41.75,
-      "oi": 2012595.0,
-      "volume": 57200.0
+      "option_close": 41.75
     }
   ]
 }
@@ -1028,7 +949,7 @@ Fixture files: `_postman_real_enter.json`, `_postman_scenario_a_exit1.json`, `_p
 
 | Step | Call | Expected |
 |------|------|----------|
-| B0 | load + reset | `ok` |
+| B0 | load + prepare (`reset_entries`: true) | `ok` |
 | B1 | enter 10:05 | `action=enter`, PE10 @ 31.4, strike 23600 |
 | B2 (optional) | mark 10:10 | `action=hold`, ~+0.11% |
 | B3 | exit 10:20 | `action=exit`, `exit_reason=take_profit`, `premium_return_pct ~= 6.26` |
@@ -1048,13 +969,14 @@ POST /models/load
 ```
 
 ```http
-POST /session/reset
+POST /session/prepare
 ```
 
 ```json
 {
   "trade_date": "2026-08-19",
-  "expiry": "2026-09-01"
+  "expiry": "2026-09-01",
+  "reset_entries": true
 }
 ```
 
@@ -1081,177 +1003,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 225.0,
-      "oi": 255190.0,
-      "volume": 5265.0
+      "option_close": 225.0
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24150.0,
-      "option_close": 196.6,
-      "oi": 128895.0,
-      "volume": 1885.0
+      "option_close": 196.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 170.5,
-      "oi": 697775.0,
-      "volume": 3250.0
+      "option_close": 170.5
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24250.0,
-      "option_close": 147.0,
-      "oi": 169455.0,
-      "volume": 845.0
+      "option_close": 147.0
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24300.0,
-      "option_close": 125.5,
-      "oi": 812565.0,
-      "volume": 1365.0
+      "option_close": 125.5
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24350.0,
-      "option_close": 107.0,
-      "oi": 125060.0,
-      "volume": 520.0
+      "option_close": 107.0
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24400.0,
-      "option_close": 89.9,
-      "oi": 677755.0,
-      "volume": 4875.0
+      "option_close": 89.9
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24450.0,
-      "option_close": 75.35,
-      "oi": 119925.0,
-      "volume": 130.0
+      "option_close": 75.35
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24500.0,
-      "option_close": 62.7,
-      "oi": 988195.0,
-      "volume": 7215.0
+      "option_close": 62.7
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24550.0,
-      "option_close": 52.1,
-      "oi": 124475.0,
-      "volume": 130.0
+      "option_close": 52.1
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24600.0,
-      "option_close": 42.7,
-      "oi": 598000.0,
-      "volume": 1560.0
+      "option_close": 42.7
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 147.1,
-      "oi": 417885.0,
-      "volume": 6045.0
+      "option_close": 147.1
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24050.0,
-      "option_close": 127.2,
-      "oi": 108225.0,
-      "volume": 3575.0
+      "option_close": 127.2
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24000.0,
-      "option_close": 109.9,
-      "oi": 941720.0,
-      "volume": 15795.0
+      "option_close": 109.9
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 23950.0,
-      "option_close": 94.45,
-      "oi": 131430.0,
-      "volume": 585.0
+      "option_close": 94.45
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 23900.0,
-      "option_close": 80.9,
-      "oi": 439270.0,
-      "volume": 1365.0
+      "option_close": 80.9
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 23850.0,
-      "option_close": 68.75,
-      "oi": 88400.0,
-      "volume": 65.0
+      "option_close": 68.75
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 23800.0,
-      "option_close": 59.2,
-      "oi": 499330.0,
-      "volume": 4745.0
+      "option_close": 59.2
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23750.0,
-      "option_close": 50.45,
-      "oi": 44200.0,
-      "volume": 130.0
+      "option_close": 50.45
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23700.0,
-      "option_close": 42.85,
-      "oi": 489125.0,
-      "volume": 2015.0
+      "option_close": 42.85
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23650.0,
-      "option_close": 35.9,
-      "oi": 78780.0,
-      "volume": 65.0
+      "option_close": 35.9
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23600.0,
-      "option_close": 31.4,
-      "oi": 709215.0,
-      "volume": 2015.0
+      "option_close": 31.4
     }
   ]
 }
@@ -1455,177 +1333,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 243.85,
-      "oi": 1573715.0,
-      "volume": 7410.0
+      "option_close": 243.85
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 215.2,
-      "oi": 337155.0,
-      "volume": 715.0
+      "option_close": 215.2
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 189.3,
-      "oi": 2049320.0,
-      "volume": 19565.0
+      "option_close": 189.3
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 164.8,
-      "oi": 309465.0,
-      "volume": 1300.0
+      "option_close": 164.8
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 142.4,
-      "oi": 7174700.0,
-      "volume": 23270.0
+      "option_close": 142.4
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 122.05,
-      "oi": 489515.0,
-      "volume": 715.0
+      "option_close": 122.05
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 103.9,
-      "oi": 2978105.0,
-      "volume": 3770.0
+      "option_close": 103.9
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 88.3,
-      "oi": 786110.0,
-      "volume": 65.0
+      "option_close": 88.3
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 74.05,
-      "oi": 2165215.0,
-      "volume": 3185.0
+      "option_close": 74.05
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 61.65,
-      "oi": 367835.0,
-      "volume": 20995.0
+      "option_close": 61.65
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 51.55,
-      "oi": 3142165.0,
-      "volume": 2340.0
+      "option_close": 51.55
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 164.3,
-      "oi": 2409680.0,
-      "volume": 8320.0
+      "option_close": 164.3
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 144.3,
-      "oi": 311350.0,
-      "volume": 1950.0
+      "option_close": 144.3
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 126.0,
-      "oi": 2814695.0,
-      "volume": 7540.0
+      "option_close": 126.0
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 110.25,
-      "oi": 269360.0,
-      "volume": 520.0
+      "option_close": 110.25
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 96.6,
-      "oi": 2436200.0,
-      "volume": 6045.0
+      "option_close": 96.6
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 82.65,
-      "oi": 261495.0,
-      "volume": 1235.0
+      "option_close": 82.65
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 71.8,
-      "oi": 8679320.0,
-      "volume": 9620.0
+      "option_close": 71.8
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 62.7,
-      "oi": 248170.0,
-      "volume": 2795.0
+      "option_close": 62.7
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 53.8,
-      "oi": 912600.0,
-      "volume": 3315.0
+      "option_close": 53.8
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 46.35,
-      "oi": 433680.0,
-      "volume": 3445.0
+      "option_close": 46.35
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 39.85,
-      "oi": 2308280.0,
-      "volume": 4810.0
+      "option_close": 39.85
     }
   ]
 }
@@ -1697,177 +1531,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 225.0,
-      "oi": 255190.0,
-      "volume": 5265.0
+      "option_close": 225.0
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24150.0,
-      "option_close": 196.6,
-      "oi": 128895.0,
-      "volume": 1885.0
+      "option_close": 196.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 170.5,
-      "oi": 697775.0,
-      "volume": 3250.0
+      "option_close": 170.5
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24250.0,
-      "option_close": 147.0,
-      "oi": 169455.0,
-      "volume": 845.0
+      "option_close": 147.0
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24300.0,
-      "option_close": 125.5,
-      "oi": 812565.0,
-      "volume": 1365.0
+      "option_close": 125.5
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24350.0,
-      "option_close": 107.0,
-      "oi": 125060.0,
-      "volume": 520.0
+      "option_close": 107.0
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24400.0,
-      "option_close": 89.9,
-      "oi": 677755.0,
-      "volume": 4875.0
+      "option_close": 89.9
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24450.0,
-      "option_close": 75.35,
-      "oi": 119925.0,
-      "volume": 130.0
+      "option_close": 75.35
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24500.0,
-      "option_close": 62.7,
-      "oi": 988195.0,
-      "volume": 7215.0
+      "option_close": 62.7
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24550.0,
-      "option_close": 52.1,
-      "oi": 124475.0,
-      "volume": 130.0
+      "option_close": 52.1
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24600.0,
-      "option_close": 42.7,
-      "oi": 598000.0,
-      "volume": 1560.0
+      "option_close": 42.7
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 147.1,
-      "oi": 417885.0,
-      "volume": 6045.0
+      "option_close": 147.1
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24050.0,
-      "option_close": 127.2,
-      "oi": 108225.0,
-      "volume": 3575.0
+      "option_close": 127.2
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24000.0,
-      "option_close": 109.9,
-      "oi": 941720.0,
-      "volume": 15795.0
+      "option_close": 109.9
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 23950.0,
-      "option_close": 94.45,
-      "oi": 131430.0,
-      "volume": 585.0
+      "option_close": 94.45
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 23900.0,
-      "option_close": 80.9,
-      "oi": 439270.0,
-      "volume": 1365.0
+      "option_close": 80.9
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 23850.0,
-      "option_close": 68.75,
-      "oi": 88400.0,
-      "volume": 65.0
+      "option_close": 68.75
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 23800.0,
-      "option_close": 59.2,
-      "oi": 499330.0,
-      "volume": 4745.0
+      "option_close": 59.2
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23750.0,
-      "option_close": 50.45,
-      "oi": 44200.0,
-      "volume": 130.0
+      "option_close": 50.45
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23700.0,
-      "option_close": 42.85,
-      "oi": 489125.0,
-      "volume": 2015.0
+      "option_close": 42.85
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23650.0,
-      "option_close": 35.9,
-      "oi": 78780.0,
-      "volume": 65.0
+      "option_close": 35.9
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23600.0,
-      "option_close": 31.4,
-      "oi": 709215.0,
-      "volume": 2015.0
+      "option_close": 31.4
     }
   ]
 }
@@ -1897,11 +1687,11 @@ After `free_at` (datetime `>= 2026-08-19 10:35:00`) the cooldown check clears; e
 
 ## Scenario D - edge cases
 
-Run each after a valid `/models/load`. Unless noted, also `/session/reset` for the trade date used in the body.
+Run each after a valid `/models/load`. Unless noted, also `/session/prepare` with `"reset_entries": true` for the trade date used in the body.
 
 ### D1 - decide without prepare
 
-Skip prepare/reset. `POST /decide` with Scenario A entry body (A1).
+Skip prepare. `POST /decide` with Scenario A entry body (A1).
 
 **Expected:** HTTP **400** - `/session/prepare` mandatory.
 
@@ -1966,177 +1756,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 255.6,
-      "oi": 1181830.0,
-      "volume": 21905.0
+      "option_close": 255.6
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 225.6,
-      "oi": 211120.0,
-      "volume": 8645.0
+      "option_close": 225.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 198.0,
-      "oi": 1619345.0,
-      "volume": 32175.0
+      "option_close": 198.0
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 173.8,
-      "oi": 290355.0,
-      "volume": 11570.0
+      "option_close": 173.8
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 151.65,
-      "oi": 6852625.0,
-      "volume": 67600.0
+      "option_close": 151.65
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 130.05,
-      "oi": 442780.0,
-      "volume": 11765.0
+      "option_close": 130.05
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 111.7,
-      "oi": 2908685.0,
-      "volume": 17420.0
+      "option_close": 111.7
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 94.95,
-      "oi": 724165.0,
-      "volume": 8385.0
+      "option_close": 94.95
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 80.15,
-      "oi": 1978535.0,
-      "volume": 22880.0
+      "option_close": 80.15
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 67.25,
-      "oi": 342160.0,
-      "volume": 12220.0
+      "option_close": 67.25
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 56.15,
-      "oi": 2845375.0,
-      "volume": 30615.0
+      "option_close": 56.15
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 165.3,
-      "oi": 2160275.0,
-      "volume": 38350.0
+      "option_close": 165.3
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 146.15,
-      "oi": 311675.0,
-      "volume": 5200.0
+      "option_close": 146.15
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 128.35,
-      "oi": 2729155.0,
-      "volume": 35490.0
+      "option_close": 128.35
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 112.0,
-      "oi": 265070.0,
-      "volume": 4095.0
+      "option_close": 112.0
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 98.5,
-      "oi": 2345200.0,
-      "volume": 30680.0
+      "option_close": 98.5
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 86.1,
-      "oi": 230230.0,
-      "volume": 5915.0
+      "option_close": 86.1
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 74.1,
-      "oi": 8965125.0,
-      "volume": 53040.0
+      "option_close": 74.1
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 65.05,
-      "oi": 233415.0,
-      "volume": 4810.0
+      "option_close": 65.05
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 55.6,
-      "oi": 878670.0,
-      "volume": 10530.0
+      "option_close": 55.6
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 47.85,
-      "oi": 394355.0,
-      "volume": 5395.0
+      "option_close": 47.85
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 41.75,
-      "oi": 2012595.0,
-      "volume": 57200.0
+      "option_close": 41.75
     }
   ]
 }
@@ -2169,9 +1915,7 @@ POST /decide
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 74.1,
-      "oi": 1,
-      "volume": 1
+      "option_close": 74.1
     }
   ]
 }
@@ -2188,7 +1932,7 @@ POST /decide
 
 Fixture: `_postman_edge_missing_wings.json`.
 
-### D5 - full 22 wings but missing `oi` / `volume`
+### D5 - full 22 wings with `oi` / `volume` omitted
 
 Requires A0.
 
@@ -2345,16 +2089,19 @@ POST /decide
 }
 ```
 
-**Output** (live run)
+**Output** (local run after oi/volume became optional)
 
 ```json
 {
-  "http_status": 400,
-  "error": "\"wings[0] missing 'oi' (aliases: OI, OpenInterest)\""
+  "ok": true,
+  "result": {
+    "action": "no_entry",
+    "reason": "andgate_not_met"
+  }
 }
 ```
 
-Fixture: `_postman_edge_missing_oi_volume.json`.
+Fixture: `_postman_edge_missing_oi_volume.json`. Missing `oi` / `volume` is accepted.
 
 ### D6 - exit without `entry_details`
 
@@ -2416,13 +2163,14 @@ POST /models/load
 ```
 
 ```http
-POST /session/reset
+POST /session/prepare
 ```
 
 ```json
 {
   "trade_date": "2026-08-12",
-  "expiry": "2026-08-25"
+  "expiry": "2026-08-25",
+  "reset_entries": true
 }
 ```
 
@@ -2447,177 +2195,133 @@ POST /decide
       "side": "CE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 255.6,
-      "oi": 1181830.0,
-      "volume": 21905.0
+      "option_close": 255.6
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24350.0,
-      "option_close": 225.6,
-      "oi": 211120.0,
-      "volume": 8645.0
+      "option_close": 225.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24400.0,
-      "option_close": 198.0,
-      "oi": 1619345.0,
-      "volume": 32175.0
+      "option_close": 198.0
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24450.0,
-      "option_close": 173.8,
-      "oi": 290355.0,
-      "volume": 11570.0
+      "option_close": 173.8
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24500.0,
-      "option_close": 151.65,
-      "oi": 6852625.0,
-      "volume": 67600.0
+      "option_close": 151.65
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24550.0,
-      "option_close": 130.05,
-      "oi": 442780.0,
-      "volume": 11765.0
+      "option_close": 130.05
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24600.0,
-      "option_close": 111.7,
-      "oi": 2908685.0,
-      "volume": 17420.0
+      "option_close": 111.7
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24650.0,
-      "option_close": 94.95,
-      "oi": 724165.0,
-      "volume": 8385.0
+      "option_close": 94.95
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24700.0,
-      "option_close": 80.15,
-      "oi": 1978535.0,
-      "volume": 22880.0
+      "option_close": 80.15
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24750.0,
-      "option_close": 67.25,
-      "oi": 342160.0,
-      "volume": 12220.0
+      "option_close": 67.25
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24800.0,
-      "option_close": 56.15,
-      "oi": 2845375.0,
-      "volume": 30615.0
+      "option_close": 56.15
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24300.0,
-      "option_close": 165.3,
-      "oi": 2160275.0,
-      "volume": 38350.0
+      "option_close": 165.3
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24250.0,
-      "option_close": 146.15,
-      "oi": 311675.0,
-      "volume": 5200.0
+      "option_close": 146.15
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 128.35,
-      "oi": 2729155.0,
-      "volume": 35490.0
+      "option_close": 128.35
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 24150.0,
-      "option_close": 112.0,
-      "oi": 265070.0,
-      "volume": 4095.0
+      "option_close": 112.0
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 24100.0,
-      "option_close": 98.5,
-      "oi": 2345200.0,
-      "volume": 30680.0
+      "option_close": 98.5
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 24050.0,
-      "option_close": 86.1,
-      "oi": 230230.0,
-      "volume": 5915.0
+      "option_close": 86.1
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 74.1,
-      "oi": 8965125.0,
-      "volume": 53040.0
+      "option_close": 74.1
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23950.0,
-      "option_close": 65.05,
-      "oi": 233415.0,
-      "volume": 4810.0
+      "option_close": 65.05
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23900.0,
-      "option_close": 55.6,
-      "oi": 878670.0,
-      "volume": 10530.0
+      "option_close": 55.6
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23850.0,
-      "option_close": 47.85,
-      "oi": 394355.0,
-      "volume": 5395.0
+      "option_close": 47.85
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23800.0,
-      "option_close": 41.75,
-      "oi": 2012595.0,
-      "volume": 57200.0
+      "option_close": 41.75
     }
   ]
 }
@@ -2631,7 +2335,6 @@ POST /decide
   "http_ok": true,
   "datetime": "2026-08-12 14:00:00",
   "mode": "entry",
-  "feature_source": "joined_cache",
   "entries_today": 0,
   "entries_remaining": 2,
   "max_entries_per_day": 2,
@@ -2640,7 +2343,9 @@ POST /decide
     "entries_remaining": 2,
     "entries_today": 0,
     "max_entries_per_day": 2,
-    "n_candidates": 19,
+    "n_candidates": 22,
+    "n_exact_atm_wings": 22,
+    "n_wings_in": 22,
     "reason": "andgate_not_met",
     "week": "2026-08-10"
   }

@@ -36,13 +36,15 @@ def section(title: str, key: str, blurb: str = "") -> str:
 
 
 parts = [
-    """# API testing guide — short-strangle week60 + 5m SL (`:8089`)
+    """# API testing guide — short-strangle week60 + 5m SL (`:8089` / live `:8102`)
 
 Verified against strategy lock  
 `backtest_strangle_month_adaptive_5m_sl` tag **`b072_a070_lb60_w1234_sr5`**  
 (**week60 thr | wings 1–4 | path exit &lt;0.45 | 5m SL −4% | max 2/day | 15m cooldown**).
 
-Base URL: `http://127.0.0.1:8089`  
+**Live VM:** `http://34.93.14.93:8102`  
+**Local Flask:** `http://127.0.0.1:8089`  
+Base URL for the captured examples below: `http://127.0.0.1:8089` (same paths on the live VM).  
 Each step shows **Input** then the captured live **Output** (from `_api_scenario_outputs.json`).  
 Re-capture: `python _capture_api_outputs.py` then `python _gen_api_testing_md.py`.  
 Word copies: `python _md_to_doc.py` → `API_TESTING.docx` + `API_TESTING.doc`.
@@ -81,7 +83,8 @@ See `README.md` → **Cron jobs** for full paths and formulas.
 
 ```bash
 cd algotrademodel/scripts/nifty_v1/training/strangle_new_strategy_model/api_creation
-python app.py
+python app.py                 # local http://127.0.0.1:8089
+# live VM: http://34.93.14.93:8102
 ```
 
 Use Postman `POST` + `Content-Type: application/json`.  

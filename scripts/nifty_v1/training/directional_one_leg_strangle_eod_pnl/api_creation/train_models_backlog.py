@@ -7,13 +7,15 @@ then trains every missing week through the Monday after the last completed Frida
 
 Before training (and even when models are already current):
   1) append raw → NIFTY_OPTION_PROCESSED if behind
-  2) append missing TradeDates into the next_nearest target parquet
-     (skips days already labelled — no duplicates)
+  2) append only missing target minutes through the Friday before the
+     prediction Monday (the last day training labels need)
+  3) append only missing combine minutes through that same Friday
 
 Pipeline: same notebook as weekly train
   `pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb`
-patched to rebuild target + combine from raw/PROCESSED, refresh joined cache,
-and write models into the API MODEL_DIR.
+patched to reuse existing target/combine files, refresh joined cache,
+and write models into the API MODEL_DIR. Full-year target/combine rebuilds
+are not used on this path.
 
 Usage:
   python train_models_backlog.py --dry-run
@@ -67,6 +69,14 @@ def next_prediction_oot_monday(asof: str | None = None) -> pd.Timestamp:
     """
     fri = last_completed_friday(asof)
     return fri + pd.Timedelta(days=3)
+
+
+def training_data_through(oot_monday: pd.Timestamp | str) -> pd.Timestamp:
+    """Last session day whose labels and features are required to train `oot_monday`.
+
+    Rolling train_end is the Friday before the OOT Monday.
+    """
+    return pd.Timestamp(oot_monday).normalize() - pd.Timedelta(days=3)
 
 
 def data_through_for_oot(
@@ -175,6 +185,7 @@ def plan_backlog(
     asof_s = str(pd.Timestamp(asof or pd.Timestamp.today()).date())
     last_fri = last_completed_friday(asof_s)
     data_through = data_through_for_oot(target, asof=asof_s)
+    train_through = training_data_through(target)
     oot_first = missing[0] if missing else None
     return {
         "model_dir": str(model_dir),
@@ -184,6 +195,7 @@ def plan_backlog(
         "last_trained_monday": None if last is None else str(last.date()),
         "target_oot_monday": str(target.date()),
         "data_through": str(data_through.date()),
+        "training_through": str(train_through.date()),
         "missing_weeks": [str(m.date()) for m in missing],
         "n_missing": len(missing),
         "oot_first_monday": None if oot_first is None else str(oot_first.date()),
@@ -191,7 +203,9 @@ def plan_backlog(
         "note": (
             "target_oot_monday = Monday after last completed Friday (prediction week). "
             "data_through = OOT Friday if closed else last Friday (always >= OOT Monday). "
-            "Notebook rebuilds target/combine from raw/PROCESSED and trains missing weeks only."
+            "training_through = Friday before the prediction Monday. "
+            "Target and combine append only missing minutes through training_through. "
+            "Notebook reuses those files and trains missing weeks only."
         ),
     }
 
@@ -202,10 +216,11 @@ def refresh_processed_and_target(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """
-    Catch up PROCESSED from raw, then label any missing target days through `through`.
+    Catch up PROCESSED from raw, then append only missing target and combine
+    minutes through `through` (the Friday training labels need).
 
     Independent of Flask EOD_* flags (standalone backlog path).
-    Each target day is gated by trade_date_already_labelled — no duplicate rows.
+    Existing target/combine rows are left unchanged.
     """
     through_ts = pd.Timestamp(through).normalize()
     out: dict[str, Any] = {
@@ -221,22 +236,16 @@ def refresh_processed_and_target(
 
         latest_tgt = latest_labelled_trade_date()
         latest_proc = latest_processed_trade_date()
-        start = (
-            (latest_tgt + pd.Timedelta(days=1))
-            if latest_tgt is not None
-            else through_ts - pd.Timedelta(days=60)
-        )
-        missing = (
-            processed_trade_dates_between(start, through_ts)
-            if start <= through_ts
-            else []
-        )
-        # Only count days not already labelled (belt-and-suspenders for plan)
-        pending = [
-            str(d.date())
-            for d in missing
-            if latest_tgt is None or d > latest_tgt
-        ]
+        if latest_tgt is not None and latest_tgt > through_ts:
+            pending = []
+        else:
+            start = latest_tgt if latest_tgt is not None else through_ts - pd.Timedelta(days=60)
+            missing = (
+                processed_trade_dates_between(start, through_ts)
+                if start <= through_ts
+                else []
+            )
+            pending = [str(d.date()) for d in missing if latest_tgt is None or d > latest_tgt]
         out["processed"] = {
             "latest_processed_trade_date": (
                 None if latest_proc is None else str(latest_proc.date())
@@ -251,8 +260,24 @@ def refresh_processed_and_target(
             "n_pending": len(pending),
             "up_to_date": len(pending) == 0,
             "note": (
-                "dry-run: would label pending days only if not already in target"
+                "dry-run: would label pending days/minutes only through training_through"
             ),
+        }
+        feat_dir = REPO_DIR / "algotrademodel" / "scripts" / "nifty_v1" / "training" / "directional_one_leg_strangle_eod_pnl" / "features"
+        if str(feat_dir) not in sys.path:
+            sys.path.insert(0, str(feat_dir))
+        from combine_one_leg_0945_1400_next_nearest_lib import (
+            latest_combine_datetime,
+            missing_combine_target_rows,
+        )
+
+        latest_comb = latest_combine_datetime(REPO_DIR)
+        missing_comb = missing_combine_target_rows(REPO_DIR, through_ts)
+        out["combine"] = {
+            "latest_combine_before": None if latest_comb is None else str(latest_comb),
+            "n_pending_rows": int(len(missing_comb)),
+            "up_to_date": bool(missing_comb.empty),
+            "note": "dry-run: would append missing combine minutes only through training_through",
         }
         out["ok"] = True
         return out
@@ -262,9 +287,20 @@ def refresh_processed_and_target(
 
     proc = update_processed_latest_year()
     tgt = catch_up_target_through(through_ts)
+    feat_dir = REPO_DIR / "algotrademodel" / "scripts" / "nifty_v1" / "training" / "directional_one_leg_strangle_eod_pnl" / "features"
+    if str(feat_dir) not in sys.path:
+        sys.path.insert(0, str(feat_dir))
+    from combine_one_leg_0945_1400_next_nearest_lib import catch_up_combine_through
+
+    comb = catch_up_combine_through(through_ts, repo=REPO_DIR)
     out["processed"] = proc
     out["target"] = tgt
-    out["ok"] = bool(proc.get("ok", True)) and bool(tgt.get("ok", True))
+    out["combine"] = comb
+    out["ok"] = (
+        bool(proc.get("ok", True))
+        and bool(tgt.get("ok", True))
+        and bool(comb.get("ok", True))
+    )
     return out
 
 
@@ -284,11 +320,11 @@ def prepare_backlog_notebook(
     monday = pd.Timestamp(oot_first_monday).normalize()
     through = pd.Timestamp(data_through).normalize()
     year = int(through.year)
-    years_expr = f"[{year - 1}, {year}]  # backlog: rebuild lookback years from raw/PROCESSED"
+    years_expr = f"[{year - 1}, {year}]  # backlog: lookback years already on disk"
 
     replacements = {
-        "FORCE_REBUILD": "True  # backlog: rebuild target from raw/PROCESSED",
-        "COMBINE_SKIP_EXISTING": "False  # backlog: refresh combine with latest VIX/raw",
+        "FORCE_REBUILD": "False  # backlog: reuse target; missing minutes appended before train",
+        "COMBINE_SKIP_EXISTING": "True  # backlog: reuse combine; missing minutes appended before train",
         "REBUILD_JOINED_CACHE": "True  # backlog: never reuse stale joined feature cache",
         "SKIP_EXISTING": "True  # skip already-saved weeks; train missing only",
         "RESTART_FROM_BEGINNING": "False",
@@ -337,8 +373,8 @@ def prepare_backlog_notebook(
         "assignments_touched": touched,
         "removed_joined_caches": removed_caches,
         "from_raw_policy": {
-            "target": "FORCE_REBUILD=True",
-            "combine": "COMBINE_SKIP_EXISTING=False",
+            "target": "FORCE_REBUILD=False (missing minutes appended before notebook)",
+            "combine": "COMBINE_SKIP_EXISTING=True (missing minutes appended before notebook)",
             "joined_cache": "deleted + REBUILD_JOINED_CACHE=True",
             "models": "SKIP_EXISTING=True (train missing OOT weeks only)",
             "output": f"data/models/v1/nifty/{model_group}/YYYY-MM-DD/{{10m,15m,20m,30m}}/",
@@ -427,7 +463,7 @@ def run_backlog(
     # Always catch up PROCESSED + target through data_through (even if models current)
     if not skip_target_catchup:
         data_refresh = refresh_processed_and_target(
-            through=plan["data_through"],
+            through=plan["training_through"],
             dry_run=bool(dry_run) or not execute,
         )
         out["data_refresh"] = data_refresh
@@ -444,13 +480,13 @@ def run_backlog(
             out["message"] = (
                 f"Models already through {plan['target_oot_monday']}; "
                 f"target catch-up wrote/pending {n_wrote} day(s) "
-                f"through {plan['data_through']}."
+                f"through {plan['training_through']}."
             )
         else:
             out["message"] = (
                 f"Models already through {plan['target_oot_monday']} "
                 f"(last trained {plan['last_trained_monday']}); "
-                f"target also current through {plan['data_through']}."
+                f"target also current through {plan['training_through']}."
             )
         return out
 
@@ -485,7 +521,7 @@ def run_backlog(
         out["message"] = (
             f"Would train {plan['n_missing']} week(s) "
             f"{plan['missing_weeks'][0]} .. {plan['missing_weeks'][-1]} "
-            f"into {model_dir} (PROCESSED/target catch-up + from-raw combine/join)."
+            f"into {model_dir} (missing-minute target/combine catch-up + train)."
         )
         out["patched_notebook"] = str(patched)
         return out
@@ -587,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--skip-target-catchup",
         action="store_true",
-        help="Do not refresh PROCESSED/target before training",
+        help="Do not refresh PROCESSED/target/combine before training",
     )
     args = ap.parse_args(argv)
 
@@ -599,13 +635,14 @@ def main(argv: list[str] | None = None) -> int:
             target_monday=args.target_monday,
         )
         refresh = refresh_processed_and_target(
-            through=plan["data_through"],
+            through=plan["training_through"],
             dry_run=True,
         )
         print(json.dumps({"plan": plan, "data_refresh": refresh}, indent=2, default=str))
         models_idle = plan["up_to_date"]
         target_idle = bool((refresh.get("target") or {}).get("up_to_date", True))
-        if models_idle and target_idle and args.require_work:
+        combine_idle = bool((refresh.get("combine") or {}).get("up_to_date", True))
+        if models_idle and target_idle and combine_idle and args.require_work:
             return 2
         return 0
 

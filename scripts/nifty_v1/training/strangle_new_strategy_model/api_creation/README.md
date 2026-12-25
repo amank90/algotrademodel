@@ -4,7 +4,16 @@ Live Flask API for the locked stack in
 `backtest/backtest_strangle_month_adaptive_5m_sl.ipynb`  
 (tag **`b072_a070_lb60_w1234_sr5`** — leak-safe **week lookback 60d** thr, not calendar-month map).
 
-Port **`8089`** (one-leg API uses 8088).
+## Server addresses
+
+| Env | Base URL |
+|-----|----------|
+| **Live VM** | `http://34.93.14.93:8102` |
+| Local Flask | `http://127.0.0.1:8089` |
+
+Health: `GET http://34.93.14.93:8102/health`  
+One-leg live API: `http://34.93.14.93:8101`  
+Gunicorn on the VM must run with **1 worker** (`-w 1`) so load / prepare / decide share the same in-memory session.
 
 ## What it implements
 
@@ -28,7 +37,8 @@ Port **`8089`** (one-leg API uses 8088).
 ```bash
 cd api_creation
 pip install -r requirements.txt
-python app.py   # :8089
+python app.py   # local :8089
+# live: http://34.93.14.93:8102
 ```
 
 ### 1) Load week + prediction mode
@@ -53,8 +63,10 @@ Warms morning bars **and** that day’s scored path `p_path` rows (`path_scores_
 
 ```json
 POST /session/prepare
-{"trade_date": "2026-08-12", "expiry": "2026-08-25"}
+{"trade_date": "2026-08-12", "expiry": "2026-08-25", "reset_entries": true}
 ```
+
+Same-day prepare keeps `entries_today` unless `"reset_entries": true`. A new `trade_date` starts a clean day budget automatically.
 
 ### 3) Feed (optional archive)
 
@@ -188,8 +200,7 @@ POST /decide
 | GET | `/health` | week + mode + session |
 | GET | `/strategy/config` | locked knobs + thr status |
 | POST | `/models/load` | entry+path week + `prediction_data_mode` |
-| POST | `/session/prepare` | morning hydrate + day budget + warm path scores |
-| POST | `/session/reset` | prepare with entries wipe (+ warm path scores) |
+| POST | `/session/prepare` | morning hydrate + day budget + warm path scores; send `"reset_entries": true` to wipe entries |
 | POST | `/feed/minute` | JSONL + live day parquet |
 | GET | `/feed/status` | feed archive status |
 | POST | `/decide` | enter / exit / auto |
@@ -273,6 +284,7 @@ python validate_thr_pipeline.py
 ```bash
 python smoke_test.py
 python _run_scenario_tests.py   # 30 cases → _scenario_test_results.json
+python test_local_api_full.py --base-url http://34.93.14.93:8102 --n 10 --seed 42
 ```
 
 See **`API_TESTING.md`**, **`API_TESTING.docx`**, **`API_TESTING.doc`** for full **Input + live Output** JSON (same style as one-leg). Regenerate Word: `python _md_to_doc.py`.  

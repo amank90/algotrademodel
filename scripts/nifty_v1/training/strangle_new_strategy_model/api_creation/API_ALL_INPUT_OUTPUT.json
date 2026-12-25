@@ -75,7 +75,7 @@
   },
   "session_prepare": {
     "method": "POST",
-    "path": "/session/reset",
+    "path": "/session/prepare",
     "http": 200,
     "input": {
       "trade_date": "2026-08-12",

@@ -334,19 +334,38 @@ def catch_up_target_through(
     start_after: str | pd.Timestamp | None = None,
 ) -> dict[str, Any]:
     """
-    Append target labels for every PROCESSED trade day through `through`
-    that is not already in the quarter target parquet.
+    Append target labels for PROCESSED trade days through `through`.
 
-    Each day uses update_target_for_day (skips if TradeDate already present).
+    Each day uses update_target_for_day, which writes only labelled minutes
+    that are not already in the quarter parquet.
     start_after: optional lower bound (exclusive). Default = latest labelled day
+    inclusive, so missing minutes on that day are filled
     (or 60 calendar days before `through` if target is empty).
     """
     through_ts = pd.Timestamp(through).normalize()
     latest = latest_labelled_trade_date()
     if start_after is not None:
         start = pd.Timestamp(start_after).normalize() + pd.Timedelta(days=1)
+    elif latest is not None and latest > through_ts:
+        result = {
+            "ok": True,
+            "through": str(through_ts.date()),
+            "latest_labelled_before": str(latest.date()),
+            "start": str(through_ts.date()),
+            "wrote_days": [],
+            "skipped_days": [],
+            "failed_days": [],
+            "n_wrote": 0,
+            "n_skipped": 0,
+            "up_to_date": True,
+            "note": (
+                f"target already past training cutoff {through_ts.date()} "
+                f"(latest {latest.date()}) — nothing to label"
+            ),
+        }
+        return result
     elif latest is not None:
-        start = latest + pd.Timedelta(days=1)
+        start = latest
     else:
         start = through_ts - pd.Timedelta(days=60)
 
@@ -448,12 +467,6 @@ def update_target_for_day(trade_date: str | pd.Timestamp | None = None) -> dict[
         "labelled_rows": 0,
     }
 
-    # Gate: day already in target → do not re-run / no duplicate rows
-    if trade_date_already_labelled(day, out_pq):
-        result["skipped"] = True
-        result["note"] = f"target already has {day.date()} — skipped (no write, no duplicacy)"
-        return result
-
     try:
         day_opt = load_trade_day_options(day)
     except FileNotFoundError as e:
@@ -478,7 +491,10 @@ def update_target_for_day(trade_date: str | pd.Timestamp | None = None) -> dict[
         return result
 
     new_df = pd.DataFrame(rows)
+    new_df["Datetime"] = pd.to_datetime(new_df["Datetime"])
     new_df["TradeDate"] = pd.to_datetime(new_df["TradeDate"]).dt.normalize()
+    new_df["side"] = new_df["side"].astype(str).str.upper()
+    new_df["wing_k"] = new_df["wing_k"].astype(int)
     # Safety: unique per entry minute × side × wing
     new_df = new_df.drop_duplicates(
         subset=["Datetime", "side", "wing_k"], keep="last"
@@ -486,11 +502,31 @@ def update_target_for_day(trade_date: str | pd.Timestamp | None = None) -> dict[
 
     if out_pq.exists():
         old = pd.read_parquet(out_pq)
+        old["Datetime"] = pd.to_datetime(old["Datetime"])
         old["TradeDate"] = pd.to_datetime(old["TradeDate"]).dt.normalize()
-        # Drop any stray same-day rows (should be none after gate) then append
-        kept = old.loc[old["TradeDate"] != day]
-        merged = pd.concat([kept, new_df], ignore_index=True)
-        result["mode"] = "append_new_day"
+        old["side"] = old["side"].astype(str).str.upper()
+        old["wing_k"] = old["wing_k"].astype(int)
+        existing = old.loc[
+            old["TradeDate"] == day, ["Datetime", "side", "wing_k"]
+        ].drop_duplicates()
+        if not existing.empty:
+            keyed = new_df.merge(
+                existing.assign(_have=1),
+                on=["Datetime", "side", "wing_k"],
+                how="left",
+            )
+            new_df = keyed.loc[keyed["_have"].isna()].drop(columns=["_have"])
+        if new_df.empty:
+            result["skipped"] = True
+            result["labelled_rows"] = 0
+            result["note"] = (
+                f"target already has every labelled minute for {day.date()} "
+                "— skipped (no write, no duplicacy)"
+            )
+            return result
+        merged = pd.concat([old, new_df], ignore_index=True)
+        result["mode"] = "append_missing_minutes"
+        result["labelled_rows"] = int(len(new_df))
     else:
         merged = new_df
         result["mode"] = "create_quarter"

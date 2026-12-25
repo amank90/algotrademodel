@@ -36,6 +36,7 @@ from config import (
     WEEKLY_TRAIN_MINUTE,
     WRITE_LIVE_PARQUET_ON_FEED,
 )
+from api_event_log import record_response
 from day_cache import CACHE
 from feature_cache import (
     candidates_at,
@@ -80,9 +81,73 @@ def _err(msg: str, status: int = 400, t0: float | None = None):
     return _ok({"ok": False, "error": msg}, status=status, t0=t0)
 
 
+@app.after_request
+def _log_important_hit(resp):
+    """Keep an append-only log of load, prepare, entry, exit, reentry, and failures."""
+    try:
+        if request.path in ("/models/load", "/session/prepare", "/session/reset", "/decide"):
+            body = request.get_json(silent=True) or {}
+            payload = resp.get_json(silent=True) or {}
+            record_response(
+                path=request.path,
+                status=int(resp.status_code),
+                body=body if isinstance(body, dict) else {},
+                payload=payload if isinstance(payload, dict) else {},
+            )
+    except Exception:
+        pass
+    return resp
+
+
 def _require_models() -> None:
     if not STORE.loaded:
         raise RuntimeError('POST /models/load with {"model_upload": true} first')
+
+
+def _leg_close(row: dict[str, Any], *keys: str) -> float | None:
+    for k in keys:
+        if row.get(k) is not None:
+            try:
+                return float(row[k])
+            except Exception:
+                return None
+    return None
+
+
+def _present_candidates(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    Wings actually sent on this request.
+
+    A missing wing is not added. A pair missing PE or CE strike/close is dropped.
+    Strikes are not rewritten to a nearest quote.
+    """
+    raw = body.get("candidates") or []
+    if not raw and body.get("wing_k") is not None:
+        raw = [body]
+    out: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        try:
+            wing_k = int(c["wing_k"])
+            pe_strike = float(c["pe_strike"])
+            ce_strike = float(c["ce_strike"])
+        except Exception:
+            continue
+        pe_close = _leg_close(c, "pe_close", "pe_option_close")
+        ce_close = _leg_close(c, "ce_close", "ce_option_close")
+        if pe_close is None or ce_close is None:
+            continue
+        row = dict(c)
+        row["wing_k"] = wing_k
+        row["pe_strike"] = pe_strike
+        row["ce_strike"] = ce_strike
+        row["pe_close"] = pe_close
+        row["ce_close"] = ce_close
+        seen.add(wing_k)
+        out.append(row)
+    return out
 
 
 def _require_prepared(trade_date) -> None:
@@ -264,6 +329,9 @@ def feed_minute():
 
     payload = dict(body)
     payload["datetime"] = str(ts)
+    present = _present_candidates(body)
+    if body.get("candidates") is not None or body.get("wing_k") is not None:
+        payload["candidates"] = present
     stored = MINUTE_STORE.append(payload)
     pq = None
     if WRITE_LIVE_PARQUET_ON_FEED:
@@ -278,6 +346,7 @@ def feed_minute():
             ce_strike=body.get("ce_strike"),
             spot_high=body.get("spot_high"),
             spot_low=body.get("spot_low"),
+            candidates=present or None,
         )
     CACHE.set_day(ts.date(), expiry=str(body["expiry"]))
     CACHE.upsert_bars(
@@ -339,6 +408,8 @@ def feed_get():
 def decide_route():
     """
     Entry: candidates[] with wing_k + raw pe/ce strikes+closes (+ oi/volume).
+    Send the wings that are actually quoted. A missing wing is not filled,
+    and a nearest-strike substitute is not scored as that wing.
     Do **not** send pe_IV/ce_IV/vegas/gammas or p120 / broke_* / mins_*.
     All ~114 entry features are built **on the fly** from PROCESSED + spot/VIX
     (same math as combine_lean) → predict_entry → p120 — historical and live.
@@ -403,12 +474,18 @@ def decide_route():
     use_scored = body.get("use_scored_book", False)
     want_scored = use_scored is True or str(use_scored).lower() in ("1", "true", "yes")
     feature_source = "request"
-    candidates = body.get("candidates") or []
+    request_candidates = _present_candidates(body)
+    candidates = list(request_candidates)
     if want_scored and mode in ("entry", "auto") and STATE.open_trade is None:
         try:
+            wings = (
+                [int(c["wing_k"]) for c in request_candidates]
+                if request_candidates
+                else list(STRATEGY["wings_allow"])
+            )
             candidates = candidates_at(
                 ts,
-                wings=list(STRATEGY["wings_allow"]),
+                wings=wings,
                 pe_close=body.get("pe_close"),
                 ce_close=body.get("ce_close"),
                 spot_close=body.get("spot_close"),
@@ -424,10 +501,6 @@ def decide_route():
                 )
         except Exception as e:
             return _err(f"scored book load failed: {e}", 400, t0)
-
-    # allow single strangle payload without candidates list
-    if not candidates and body.get("wing_k") is not None and mode in ("entry", "auto"):
-        candidates = [body]
 
     # Built-in: strip client p120 + trend filters; fill from scored book / spot SR
     signals_meta: dict = {}

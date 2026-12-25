@@ -243,11 +243,23 @@ def build_candidate_features(
     *,
     trade_date: date | None = None,
     expiry: str | date | None = None,
+    input_wings: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Merge precomputed day template + on-the-fly bar features for each wing.
+
+    Only wings present on this minute are scored. A wing missing from the
+    current input is not filled from an older snap or a nearest strike.
     """
     ts = pd.Timestamp(ts).floor("min")
+    present: set[tuple[str, int]] | None = None
+    if input_wings is not None:
+        present = set()
+        for w in input_wings:
+            try:
+                present.add((str(w["side"]).upper(), int(w["wing_k"])))
+            except Exception:
+                continue
     # day-static from prepare (fallback compute if prepare skipped)
     if state.day_feats:
         day = {
@@ -271,13 +283,15 @@ def build_candidate_features(
 
     rows: list[dict[str, Any]] = []
     for (side, wing_k), hist in state.wing_hist.items():
+        if present is not None and (str(side).upper(), int(wing_k)) not in present:
+            continue
         snap = None
         for s in hist:
             if s.ts <= ts:
                 snap = s
             else:
                 break
-        if snap is None:
+        if snap is None or pd.Timestamp(snap.ts).floor("min") != ts:
             continue
         credit = snap.option_close / spot if np.isfinite(spot) and spot > 0 else float("nan")
         s15 = _lookup_wing_at(hist, ts, 15)

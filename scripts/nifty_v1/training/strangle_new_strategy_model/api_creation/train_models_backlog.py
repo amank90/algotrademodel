@@ -1,17 +1,20 @@
 """
 Standalone backlog trainer for short-strangle entry120 + path models (NOT Flask).
 
-Checks ENTRY_MODEL_DIR ∩ PATH_MODEL_DIR for the last fully trained OOT week,
-then trains every missing week through the Monday after the last completed Friday
-(the prediction week), with DATA_THROUGH capped at available Friday data.
+Trains only OOT weeks that are missing, through the last Monday whose prior
+Friday is covered by available option data. Complete weeks are skipped, so the
+2026 span is not rebuilt. Holiday Mondays with no session are left alone.
 
 Before training (and even when models are already current):
-  1) append missing TradeDates into strangle target parquet (skip if present)
-  2) rebuild strangle_wing_winrate_120m.parquet
+  1) append NIFTY_OPTION_PROCESSED only when raw NIFTY_OPTION is ahead, and
+     only for minutes newer than the processed max
+  2) label processed session days that are missing from the strangle target
+  3) rebuild entry/path combine quarters only when those target days are absent
+  4) rebuild strangle_wing_winrate_120m.parquet after new target days
 
 Pipeline notebook (same as weekly train / analogous to run_test_pipeline flow):
   `training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb`
-patched for first missing OOT Monday → prediction week, SKIP_EXISTING=True,
+patched for first missing OOT Monday → last data-supported week, SKIP_EXISTING=True,
 writes into API ENTRY + PATH rolling_6m trees.
 
 Usage:
@@ -48,6 +51,29 @@ from weekly_train_job import _replace_assign
 
 _MODEL_FILES = ("lgbm_binary_pos.pkl", "features.csv", "summary.json")
 
+_DIRECTIONAL_API = (
+    REPO_DIR
+    / "algotrademodel"
+    / "scripts"
+    / "nifty_v1"
+    / "training"
+    / "directional_one_leg_strangle_eod_pnl"
+    / "api_creation"
+)
+_FEATURE_DIR = (
+    REPO_DIR
+    / "algotrademodel"
+    / "scripts"
+    / "nifty_v1"
+    / "training"
+    / "strangle_new_strategy_model"
+    / "feature"
+)
+_NIFTY_FEATURES = REPO_DIR / "data" / "features" / "v1" / "nifty"
+_TARGET_DIR = _NIFTY_FEATURES / "target_variable_strangle_pnl_90_120_hourly_1515_0930_1430"
+_ENTRY_COMBINE_DIR = _NIFTY_FEATURES / "combine_data_strangle_fwd_0945_1315_lean_5m"
+_PATH_COMBINE_DIR = _NIFTY_FEATURES / "combine_data_strangle_path_hourly_0945_1400_lean_5m"
+
 
 def monday_of(ts: pd.Timestamp | str) -> pd.Timestamp:
     d = pd.Timestamp(ts).normalize()
@@ -68,11 +94,16 @@ def next_prediction_oot_monday(asof: str | None = None) -> pd.Timestamp:
 
 
 def data_through_for_oot(
-    oot_monday: pd.Timestamp, *, asof: str | None = None
+    oot_monday: pd.Timestamp,
+    *,
+    asof: str | None = None,
+    available_day: pd.Timestamp | None = None,
 ) -> pd.Timestamp:
     """
-    Cap feature/label data at the latest Friday available, but never before the
-    target OOT Monday (notebook keeps weeks with monday <= DATA_THROUGH).
+    Last day the notebook may load for this OOT week.
+
+    Never past the OOT Friday, never before the OOT Monday, and never past the
+    latest option session that training data can support.
     """
     oot = pd.Timestamp(oot_monday).normalize()
     oot_fri = oot + pd.Timedelta(days=4)
@@ -81,7 +112,124 @@ def data_through_for_oot(
     through = oot_fri if oot_fri <= asof_ts else fri
     if through < oot:
         through = oot
+    if available_day is not None:
+        avail = pd.Timestamp(available_day).normalize()
+        if avail < through:
+            through = avail
+        if through < oot:
+            through = oot
     return through
+
+
+def training_data_through(oot_monday: pd.Timestamp | str) -> pd.Timestamp:
+    """Friday before the OOT Monday. Rolling train_end uses this day."""
+    return pd.Timestamp(oot_monday).normalize() - pd.Timedelta(days=3)
+
+
+def last_oot_monday_supported_by(available_day: pd.Timestamp | str) -> pd.Timestamp:
+    """Last OOT Monday whose train_end Friday is on or before `available_day`."""
+    avail = pd.Timestamp(available_day).normalize()
+    return monday_of(avail + pd.Timedelta(days=3))
+
+
+def _ensure_path(path: Path) -> None:
+    text = str(path)
+    if text not in sys.path:
+        sys.path.insert(0, text)
+
+
+def _processed_lib():
+    _ensure_path(_DIRECTIONAL_API)
+    import processed_options_lib as proc  # noqa: WPS433
+
+    return proc
+
+
+def option_data_bounds() -> dict[str, Any]:
+    """Raw vs processed max Datetime for the latest option year."""
+    proc = _processed_lib()
+    year = proc.latest_raw_option_year()
+    raw_max = None
+    proc_max = None
+    raw_path = None
+    proc_path = None
+    if year is not None:
+        raw_path = proc.options_path_for_year(year)
+        proc_path = proc.year_output_path(year)
+        raw_max = proc._parquet_max_datetime(raw_path)
+        proc_max = proc._parquet_max_datetime(proc_path)
+    ahead = raw_max is not None and (proc_max is None or raw_max > proc_max)
+    latest = raw_max if ahead else proc_max
+    if latest is None:
+        latest = raw_max or proc_max
+    return {
+        "year": year,
+        "raw_path": None if raw_path is None else str(raw_path),
+        "processed_path": None if proc_path is None else str(proc_path),
+        "raw_max_datetime": None if raw_max is None else str(raw_max),
+        "processed_max_datetime": None if proc_max is None else str(proc_max),
+        "raw_ahead_of_processed": bool(ahead),
+        "available_session_date": None if latest is None else str(pd.Timestamp(latest).date()),
+    }
+
+
+def _parquet_trade_dates(fp: Path, col: str = "TradeDate") -> set[pd.Timestamp]:
+    if not fp.exists():
+        return set()
+    try:
+        series = pd.read_parquet(fp, columns=[col])[col]
+    except Exception:
+        return set()
+    if series.empty:
+        return set()
+    return {pd.Timestamp(d).normalize() for d in pd.to_datetime(series).dropna().unique()}
+
+
+def processed_session_dates(*, through: pd.Timestamp | None = None) -> set[pd.Timestamp]:
+    """Session days present in processed options, plus raw days if raw is ahead."""
+    bounds = option_data_bounds()
+    days: set[pd.Timestamp] = set()
+    proc_path = bounds.get("processed_path")
+    if proc_path:
+        fp = Path(proc_path)
+        if fp.exists():
+            series = pd.read_parquet(fp, columns=["Datetime"])["Datetime"]
+            days.update(pd.Timestamp(d).normalize() for d in pd.to_datetime(series).dropna().unique())
+    if bounds.get("raw_ahead_of_processed") and bounds.get("raw_path"):
+        fp = Path(bounds["raw_path"])
+        if fp.exists():
+            series = pd.read_parquet(fp, columns=["Datetime"])["Datetime"]
+            raw_days = {
+                pd.Timestamp(d).normalize() for d in pd.to_datetime(series).dropna().unique()
+            }
+            proc_max = bounds.get("processed_max_datetime")
+            if proc_max:
+                cutoff = pd.Timestamp(proc_max).normalize()
+                days.update(d for d in raw_days if d >= cutoff)
+            else:
+                days.update(raw_days)
+    if through is not None:
+        limit = pd.Timestamp(through).normalize()
+        days = {d for d in days if d <= limit}
+    return days
+
+
+def target_trade_dates() -> set[pd.Timestamp]:
+    days: set[pd.Timestamp] = set()
+    if not _TARGET_DIR.is_dir():
+        return days
+    for fp in sorted(_TARGET_DIR.glob("NIFTY_TARGET_STRANGLE_PNL_90_120_HOURLY_1515_0930_1430_*_5m.parquet")):
+        days.update(_parquet_trade_dates(fp))
+    return days
+
+
+def _combine_trade_dates(combine_dir: Path, pattern: str) -> set[pd.Timestamp]:
+    days: set[pd.Timestamp] = set()
+    if not combine_dir.is_dir():
+        return days
+    for fp in sorted(combine_dir.glob(pattern)):
+        days.update(_parquet_trade_dates(fp))
+    return days
 
 
 def week_is_complete(
@@ -137,18 +285,33 @@ def missing_oot_mondays(
     entry_dir: Path,
     path_dir: Path,
     target_oot: pd.Timestamp,
+    session_days: set[pd.Timestamp] | None = None,
+    from_monday: pd.Timestamp | None = None,
 ) -> list[pd.Timestamp]:
+    """Incomplete OOT Mondays through target that have a session on that Monday.
+
+    Complete weeks are omitted, so a 2026 catch-up does not retrain saved weeks.
+    Mondays with no option session are omitted: the trainer only emits a week
+    when that Monday is a trade date.
+    """
     target = monday_of(target_oot)
-    last = last_trained_monday(entry_dir=entry_dir, path_dir=path_dir)
-    if last is None:
-        return [target]
-    start = last + pd.Timedelta(days=7)
+    complete = list_complete_weeks(entry_dir=entry_dir, path_dir=path_dir)
+    if from_monday is not None:
+        start = monday_of(from_monday)
+    elif complete:
+        start = complete[0]
+    else:
+        start = target
     if start > target:
         return []
+    sessions = session_days if session_days is not None else processed_session_dates()
     out: list[pd.Timestamp] = []
     cur = start
     while cur <= target:
-        out.append(cur)
+        if cur in sessions and not week_is_complete(
+            entry_dir=entry_dir, path_dir=path_dir, monday=cur
+        ):
+            out.append(cur)
         cur = cur + pd.Timedelta(days=7)
     return out
 
@@ -161,30 +324,36 @@ def plan_backlog(
     from_monday: str | None = None,
     target_monday: str | None = None,
 ) -> dict[str, Any]:
-    target = (
+    asof_s = str(pd.Timestamp(asof or pd.Timestamp.today()).date())
+    calendar_target = (
         monday_of(target_monday)
         if target_monday
-        else next_prediction_oot_monday(asof)
+        else next_prediction_oot_monday(asof_s)
     )
+    bounds = option_data_bounds()
+    available_s = bounds.get("available_session_date")
+    available_day = None if not available_s else pd.Timestamp(available_s)
+    data_target = (
+        last_oot_monday_supported_by(available_day)
+        if available_day is not None
+        else calendar_target
+    )
+    target = calendar_target if calendar_target <= data_target else data_target
     last = last_trained_monday(entry_dir=entry_dir, path_dir=path_dir)
-    if from_monday:
-        start = monday_of(from_monday)
-        missing = []
-        cur = start
-        while cur <= target:
-            if not week_is_complete(
-                entry_dir=entry_dir, path_dir=path_dir, monday=cur
-            ):
-                missing.append(cur)
-            cur = cur + pd.Timedelta(days=7)
-    else:
-        missing = missing_oot_mondays(
-            entry_dir=entry_dir, path_dir=path_dir, target_oot=target
-        )
+    sessions = processed_session_dates(through=available_day)
+    missing = missing_oot_mondays(
+        entry_dir=entry_dir,
+        path_dir=path_dir,
+        target_oot=target,
+        session_days=sessions,
+        from_monday=None if not from_monday else monday_of(from_monday),
+    )
 
-    asof_s = str(pd.Timestamp(asof or pd.Timestamp.today()).date())
     last_fri = last_completed_friday(asof_s)
-    data_through = data_through_for_oot(target, asof=asof_s)
+    data_through = data_through_for_oot(
+        target, asof=asof_s, available_day=available_day
+    )
+    train_through = training_data_through(target)
     oot_first = missing[0] if missing else None
     return {
         "entry_model_dir": str(entry_dir),
@@ -194,18 +363,103 @@ def plan_backlog(
         "asof": asof_s,
         "last_completed_friday": str(last_fri.date()),
         "last_trained_monday": None if last is None else str(last.date()),
+        "calendar_oot_monday": str(calendar_target.date()),
+        "available_session_date": available_s,
         "target_oot_monday": str(target.date()),
         "data_through": str(data_through.date()),
+        "training_through": str(train_through.date()),
         "missing_weeks": [str(m.date()) for m in missing],
         "n_missing": len(missing),
         "oot_first_monday": None if oot_first is None else str(oot_first.date()),
         "up_to_date": len(missing) == 0,
+        "option_bounds": bounds,
         "note": (
-            "target_oot_monday = Monday after last completed Friday (prediction week). "
-            "data_through = OOT Friday if closed else last Friday (always >= OOT Monday). "
-            "Notebook trains entry y120 + path y_exit with SKIP_EXISTING for missing weeks."
+            "target_oot_monday is the earlier of the calendar prediction Monday "
+            "and the last Monday whose prior Friday is covered by option data. "
+            "missing_weeks are incomplete session Mondays only; saved weeks are not rebuilt. "
+            "data_through is capped at the latest available option session. "
+            "Notebook trains entry y120 + path y_exit with SKIP_EXISTING."
         ),
     }
+
+
+def _stale_combine_quarters(
+    *,
+    combine_dir: Path,
+    pattern: str,
+    through: pd.Timestamp,
+) -> list[dict[str, Any]]:
+    """Quarters whose combine file is missing a target day on or before `through`."""
+    target_days = {d for d in target_trade_dates() if d <= through}
+    stale: list[dict[str, Any]] = []
+    quarters = sorted({(int(d.year), int((d.month - 1) // 3 + 1)) for d in target_days})
+    for year, quarter in quarters:
+        want = {d for d in target_days if d.year == year and (d.month - 1) // 3 + 1 == quarter}
+        fp = combine_dir / pattern.format(y=year, q=quarter)
+        have = _parquet_trade_dates(fp)
+        missing = sorted(want - have)
+        if missing:
+            stale.append(
+                {
+                    "year": year,
+                    "quarter": quarter,
+                    "path": str(fp),
+                    "n_missing_days": len(missing),
+                    "missing_days": [str(d.date()) for d in missing],
+                }
+            )
+    return stale
+
+
+def _rebuild_combine_quarters(stale_entry: list[dict], stale_path: list[dict]) -> dict[str, Any]:
+    """Rebuild only the entry/path combine quarters that are missing target days."""
+    _ensure_path(_FEATURE_DIR)
+    import combine_lean_0945_1315_5m_lib as fwd  # noqa: WPS433
+    import combine_lean_path_hourly_0945_1400_5m_lib as path_lib  # noqa: WPS433
+
+    years = sorted(
+        {int(row["year"]) for row in stale_entry + stale_path}
+        | {int(row["year"]) - 1 for row in stale_entry + stale_path}
+    )
+    print("Loading VIX for combine catch-up...")
+    vix = fwd.load_vix(REPO_DIR)
+    print("Building trend + S/R for combine catch-up...")
+    trend = fwd.build_trend_sr(REPO_DIR)
+    written: list[str] = []
+    if stale_entry:
+        print("Loading entry wing winrate...")
+        winrate = fwd.build_winrate_table(REPO_DIR, years)
+        for row in stale_entry:
+            year, quarter = int(row["year"]), int(row["quarter"])
+            print(f"Rebuilding entry combine {year} Q{quarter}...")
+            df = fwd.build_quarter(
+                REPO_DIR, year, quarter, vix=vix, trend=trend, winrate=winrate
+            )
+            if df is None or df.empty:
+                continue
+            fp = _ENTRY_COMBINE_DIR / (
+                f"NIFTY_COMBINED_STRANGLE_FWD_0945_1315_{year}_Q{quarter}_5m.parquet"
+            )
+            df.to_parquet(fp, index=False)
+            written.append(str(fp))
+    if stale_path:
+        path_lib._configure_base_feature_window()
+        print("Loading path wing winrate...")
+        winrate_path = path_lib.build_winrate_table_path(REPO_DIR, years)
+        for row in stale_path:
+            year, quarter = int(row["year"]), int(row["quarter"])
+            print(f"Rebuilding path combine {year} Q{quarter}...")
+            df = path_lib.build_quarter(
+                REPO_DIR, year, quarter, vix=vix, trend=trend, winrate=winrate_path
+            )
+            if df is None or df.empty:
+                continue
+            fp = _PATH_COMBINE_DIR / (
+                f"NIFTY_COMBINED_STRANGLE_PATH_HOURLY_0945_1400_{year}_Q{quarter}_5m.parquet"
+            )
+            df.to_parquet(fp, index=False)
+            written.append(str(fp))
+    return {"ok": True, "wrote": written, "n_wrote": len(written)}
 
 
 def refresh_target_and_winrate(
@@ -213,47 +467,150 @@ def refresh_target_and_winrate(
     through: str | pd.Timestamp,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Catch up strangle target days through `through`, then rebuild wing winrate."""
+    """
+    Catch up processed minutes if raw is ahead, then fill missing target days
+    and rebuild only combine quarters that lack those days.
+    """
     through_ts = pd.Timestamp(through).normalize()
-    out: dict[str, Any] = {"through": str(through_ts.date()), "dry_run": bool(dry_run)}
-    if dry_run:
-        from target_winrate_lib import (
-            latest_labelled_trade_date,
-            processed_trade_dates_between,
-        )
-
-        latest_tgt = latest_labelled_trade_date()
-        start = (
-            (latest_tgt + pd.Timedelta(days=1))
-            if latest_tgt is not None
-            else through_ts - pd.Timedelta(days=60)
-        )
-        pending = (
-            [
-                str(d.date())
-                for d in processed_trade_dates_between(start, through_ts)
-                if latest_tgt is None or d > latest_tgt
-            ]
-            if start <= through_ts
-            else []
-        )
-        out["target"] = {
-            "latest_labelled_before": (
-                None if latest_tgt is None else str(latest_tgt.date())
+    bounds = option_data_bounds()
+    out: dict[str, Any] = {
+        "through": str(through_ts.date()),
+        "dry_run": bool(dry_run),
+        "processed": {
+            **bounds,
+            "would_append": bool(bounds.get("raw_ahead_of_processed")),
+            "note": (
+                "raw is ahead of processed — would append only minutes newer than processed max"
+                if bounds.get("raw_ahead_of_processed")
+                else "no raw minutes beyond processed — skip processed write"
             ),
-            "pending_trade_dates": pending,
-            "n_pending": len(pending),
-            "up_to_date": len(pending) == 0,
-            "note": "dry-run: would label pending days only if not already in target",
-        }
+        },
+    }
+
+    sessions = processed_session_dates(through=through_ts)
+    labelled = target_trade_dates()
+    pending_target = sorted(d for d in sessions if d not in labelled)
+    out["target"] = {
+        "pending_trade_dates": [str(d.date()) for d in pending_target],
+        "n_pending": len(pending_target),
+        "up_to_date": len(pending_target) == 0,
+        "note": "label processed session days missing from target; existing days stay unchanged",
+    }
+
+    # Combine pending days are target days not yet in combine. On dry-run, also
+    # count session days that target catch-up would add.
+    projected_target = labelled | set(pending_target)
+    entry_have = _combine_trade_dates(
+        _ENTRY_COMBINE_DIR, "NIFTY_COMBINED_STRANGLE_FWD_0945_1315_*_5m.parquet"
+    )
+    path_have = _combine_trade_dates(
+        _PATH_COMBINE_DIR, "NIFTY_COMBINED_STRANGLE_PATH_HOURLY_0945_1400_*_5m.parquet"
+    )
+    entry_missing = sorted(d for d in projected_target if d <= through_ts and d not in entry_have)
+    path_missing = sorted(d for d in projected_target if d <= through_ts and d not in path_have)
+    out["combine"] = {
+        "entry_missing_days": [str(d.date()) for d in entry_missing],
+        "path_missing_days": [str(d.date()) for d in path_missing],
+        "n_entry_missing": len(entry_missing),
+        "n_path_missing": len(path_missing),
+        "up_to_date": len(entry_missing) == 0 and len(path_missing) == 0,
+        "note": "rebuild only quarters whose combine file lacks a target day",
+    }
+
+    if dry_run:
         out["ok"] = True
         return out
 
-    from target_winrate_lib import catch_up_target_through
+    proc_lib = _processed_lib()
+    if bounds.get("raw_ahead_of_processed"):
+        proc = proc_lib.update_processed_latest_year()
+    else:
+        proc = {
+            "ok": True,
+            "skipped": True,
+            "wrote": False,
+            "appended_rows": 0,
+            "raw_max_datetime": bounds.get("raw_max_datetime"),
+            "processed_max_datetime": bounds.get("processed_max_datetime"),
+            "note": "no latest raw data beyond PROCESSED — skipped (no write)",
+        }
+    out["processed"] = proc
+    if not proc.get("ok", True):
+        out["ok"] = False
+        return out
 
-    tgt = catch_up_target_through(through_ts, rebuild_winrate=True)
-    out["target"] = tgt
-    out["ok"] = bool(tgt.get("ok", True))
+    from target_winrate_lib import rebuild_wing_winrate_table, update_target_for_day
+
+    wrote_days: list[dict[str, Any]] = []
+    skipped_days: list[dict[str, Any]] = []
+    failed_days: list[dict[str, Any]] = []
+    # Recompute after processed append so newly added session days are labelled.
+    sessions = processed_session_dates(through=through_ts)
+    labelled = target_trade_dates()
+    pending_target = sorted(d for d in sessions if d not in labelled)
+    for day in pending_target:
+        day_res = update_target_for_day(trade_date=day)
+        entry = {
+            "trade_date": str(day.date()),
+            "wrote": bool(day_res.get("wrote")),
+            "skipped": bool(day_res.get("skipped")),
+            "note": day_res.get("note"),
+            "labelled_rows": day_res.get("labelled_rows", 0),
+        }
+        if not day_res.get("ok", True):
+            failed_days.append(entry)
+        elif day_res.get("wrote"):
+            wrote_days.append(entry)
+        else:
+            skipped_days.append(entry)
+    target_ok = not failed_days
+    target_out: dict[str, Any] = {
+        "ok": target_ok,
+        "n_wrote": len(wrote_days),
+        "n_skipped": len(skipped_days),
+        "wrote_days": wrote_days,
+        "skipped_days": skipped_days,
+        "failed_days": failed_days,
+        "up_to_date": target_ok and len(wrote_days) == 0 and not pending_target,
+    }
+    if wrote_days:
+        target_out["wing_winrate"] = rebuild_wing_winrate_table()
+    elif pending_target:
+        target_out["up_to_date"] = target_ok and not failed_days
+    out["target"] = target_out
+    if not target_ok:
+        out["ok"] = False
+        return out
+
+    stale_entry = _stale_combine_quarters(
+        combine_dir=_ENTRY_COMBINE_DIR,
+        pattern="NIFTY_COMBINED_STRANGLE_FWD_0945_1315_{y}_Q{q}_5m.parquet",
+        through=through_ts,
+    )
+    stale_path = _stale_combine_quarters(
+        combine_dir=_PATH_COMBINE_DIR,
+        pattern="NIFTY_COMBINED_STRANGLE_PATH_HOURLY_0945_1400_{y}_Q{q}_5m.parquet",
+        through=through_ts,
+    )
+    if stale_entry or stale_path:
+        comb = _rebuild_combine_quarters(stale_entry, stale_path)
+    else:
+        comb = {
+            "ok": True,
+            "skipped": True,
+            "n_wrote": 0,
+            "note": "entry and path combine already cover target days — no rewrite",
+        }
+    comb["stale_entry_quarters"] = [
+        {"year": r["year"], "quarter": r["quarter"], "n_missing_days": r["n_missing_days"]}
+        for r in stale_entry
+    ]
+    comb["stale_path_quarters"] = [
+        {"year": r["year"], "quarter": r["quarter"], "n_missing_days": r["n_missing_days"]}
+        for r in stale_path
+    ]
+    out["combine"] = comb
+    out["ok"] = bool(comb.get("ok", True))
     return out
 
 
@@ -301,7 +658,9 @@ def prepare_backlog_notebook(
         "assignments_touched": touched,
         "missing_assigns": [k for k, n in touched.items() if n == 0],
         "from_raw_policy": {
-            "target_winrate": "catch_up before notebook (skip existing TradeDates)",
+            "processed": "append only raw minutes newer than PROCESSED max; skip if raw is not ahead",
+            "target_winrate": "label processed days missing from target (skip existing TradeDates)",
+            "combine": "rebuild only quarters missing those target days",
             "models": "SKIP_EXISTING=True (entry y120 + path y_exit)",
             "output": (
                 "data/models/v1/nifty/"
@@ -401,7 +760,7 @@ def run_backlog(
         out["data_refresh"] = data_refresh
         if not data_refresh.get("ok", True) and execute and not dry_run:
             out["ok"] = False
-            out["error"] = "target/winrate catch-up failed"
+            out["error"] = "processed/target/combine catch-up failed"
             return out
 
     if plan["up_to_date"]:
@@ -505,8 +864,8 @@ def run_backlog(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=(
-            "Train strangle entry120+path OOT weeks from last trained week through "
-            "next prediction week (rolling pipeline notebook)."
+            "Train missing strangle entry120+path OOT weeks through the last week "
+            "option data can support (rolling pipeline notebook)."
         )
     )
     ap.add_argument("--entry-dir", type=Path, default=None, help=f"default: {ENTRY_MODEL_DIR}")
@@ -521,12 +880,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--from-monday",
         default=None,
-        help="Override first OOT Monday to train (default: week after last complete)",
+        help="Override first OOT Monday to consider (default: first saved week)",
     )
     ap.add_argument(
         "--target-monday",
         default=None,
-        help="Override prediction OOT Monday (default: next calendar week Monday)",
+        help="Override prediction OOT Monday (default: last week option data can train)",
     )
     ap.add_argument(
         "--dry-run",
@@ -557,7 +916,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--skip-target-catchup",
         action="store_true",
-        help="Do not refresh strangle target/winrate before training",
+        help="Do not refresh processed, target, winrate, or combine before training",
     )
     args = ap.parse_args(argv)
 

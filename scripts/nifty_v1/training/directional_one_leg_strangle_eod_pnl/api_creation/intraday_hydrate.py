@@ -174,11 +174,8 @@ def wings_from_processed_minute(
             strike = wing_strike(float(spot_close), side, k)
             row = strike_map.get(float(strike))
             if row is None:
-                strikes = np.array(list(strike_map.keys()), dtype=float)
-                if len(strikes) == 0:
-                    continue
-                strike = float(strikes[np.argmin(np.abs(strikes - float(strike)))])
-                row = strike_map[strike]
+                # Exact wing missing at this minute — do not substitute a nearest strike.
+                continue
             wings.append(_row_to_wing(row, side=side, wing_k=k))
     return wings
 

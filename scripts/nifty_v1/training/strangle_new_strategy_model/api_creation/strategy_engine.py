@@ -13,6 +13,51 @@ from session_state import OpenStrangle, SessionState
 from thr_store import ThrStore
 
 
+def wing_pair_strikes(spot: float, wing_k: int) -> tuple[float, float]:
+    """Exact PE/CE strikes for a wing: ATM −/+ wing_k × strike step."""
+    step = float(STRATEGY["strike_step"])
+    atm = float(round(float(spot) / step) * step)
+    k = int(wing_k)
+    return atm - k * step, atm + k * step
+
+
+def filter_present_exact_strangles(
+    candidates: list[dict[str, Any]] | None,
+    spot: float,
+) -> list[dict[str, Any]]:
+    """
+    Keep only wings present in the input, with both legs and exact ATM strikes.
+
+    A missing wing is left out. A nearest-strike substitute is not treated as
+    that wing_k.
+    """
+    out: list[dict[str, Any]] = []
+    spot_ok = np.isfinite(spot) and float(spot) > 0
+    for c in candidates or []:
+        try:
+            wing_k = int(c["wing_k"])
+            pe_strike = float(c["pe_strike"])
+            ce_strike = float(c["ce_strike"])
+            pe_close = float(c["pe_close"])
+            ce_close = float(c["ce_close"])
+        except Exception:
+            continue
+        if not (np.isfinite(pe_close) and pe_close > 0 and np.isfinite(ce_close) and ce_close > 0):
+            continue
+        if spot_ok:
+            pe_exp, ce_exp = wing_pair_strikes(float(spot), wing_k)
+            if abs(pe_strike - pe_exp) > 0.51 or abs(ce_strike - ce_exp) > 0.51:
+                continue
+        row = dict(c)
+        row["wing_k"] = wing_k
+        row["pe_strike"] = pe_strike
+        row["ce_strike"] = ce_strike
+        row["pe_close"] = pe_close
+        row["ce_close"] = ce_close
+        out.append(row)
+    return out
+
+
 def capital_return_pct(
     entry_pe: float,
     entry_ce: float,
@@ -207,8 +252,10 @@ def evaluate_entry(
 
     allow = set(int(x) for x in STRATEGY["wings_allow"])
     thr = thr_store.thr_for_week(store.active.monday)
+    spot = float(state.latest_spot())
+    present = filter_present_exact_strangles(candidates, spot)
     scored: list[dict[str, Any]] = []
-    for c in candidates or []:
+    for c in present:
         wk = int(c["wing_k"])
         if wk not in allow:
             continue
@@ -233,6 +280,7 @@ def evaluate_entry(
             "reason": "andgate_not_met",
             "thr_applied": thr,
             "n_candidates": len(candidates or []),
+            "n_exact_wings": len(present),
             "message": "no wing passed thr + trend filters",
         }
 
@@ -242,6 +290,9 @@ def evaluate_entry(
     else:
         scored.sort(key=lambda r: (-float(r["p120"]), int(r["wing_k"])))
     best = scored[0]
+    best = dict(best)
+    best["n_candidates"] = len(candidates or [])
+    best["n_exact_wings"] = len(present)
     pe = float(best["pe_close"])
     ce = float(best["ce_close"])
     state.entries_today += 1
@@ -266,6 +317,8 @@ def evaluate_entry(
         "thr_applied": thr,
         "entry_details": state.open_trade_dict(),
         "n_passed": len(scored),
+        "n_candidates": len(candidates or []),
+        "n_exact_wings": len(present),
     }
 
 

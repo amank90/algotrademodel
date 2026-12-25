@@ -1,18 +1,30 @@
-# Live AND-gate buy-next Flask API
+# Directional buy API (AND-gate next-nearest one-leg)
+
+This document is for the **directional buy** strategy: buy one CE or PE on the **next-nearest** Nifty expiry.
 
 One **week of models** stays in RAM. Day-static features are prepared once in the morning. Each new minute from **09:45** only builds on-the-fly features and scores.
 
 Strategy lock = `backtest_andgate_buy_next_nearest_…_tuned_dsp005_tp6_rev005_max2_cd15`.
 
+## Server addresses
+
+| Env | Base URL |
+|-----|----------|
+| **Live VM** | `http://34.93.14.93:8101` |
+| Local Flask | `http://127.0.0.1:8088` |
+
+Health: `GET http://34.93.14.93:8101/health`  
+Gunicorn on the VM must run with **1 worker** (`-w 1`) so load / prepare / decide share the same in-memory session.
+
 ## Design
 
 | Layer | When | What |
 |-------|------|------|
-| **Models** | Once / week | `POST /models/load` → one Monday folder × 4 horizons + `prediction_data_mode` |
+| **Models** | **09:30** | `POST /models/load` → one Monday folder × 4 horizons + `prediction_data_mode` |
+| **Prepare** | **09:30** | `POST /session/prepare` → anchors/priors (client does **not** send 09:16) |
 | **Day cache** | Host / feed | historical raw **or** live day parquet (depends on mode) |
-| **Prepare** | Once / day | `POST /session/prepare` → anchors/priors (client does **not** send 09:16) |
-| **Feed** | Every minute | `POST /feed/minute` → JSONL + live day parquet |
-| **Decide** | Every minute 09:45–14:00 | `POST /decide` → score enter/exit |
+| **Feed** | Every minute 09:45–14:00 | `POST /feed/minute` → JSONL + live day parquet |
+| **Decide** | Every minute **09:45–14:00** | `POST /decide` → score enter/exit |
 
 ### Why 09:16 exists (but not on live input)
 
@@ -31,7 +43,7 @@ Also used in the model feature list (`d_vix_0916`, greek `*_0916` deltas).
 | force_dsp0916 | 0.05% |
 | hold / TP / rev | 15m / +6% / 0.05% adverse spot |
 | max entries / cooldown | 2 / day, 15m |
-| feed start / entry window | **09:45** / 09:46–14:00 |
+| feed start / entry window | **09:45–14:00** inclusive |
 
 ## Models (no `group`)
 
@@ -43,8 +55,19 @@ Only **one OOT week** (4 boosters) is loaded — never multiple rolling sets.
 ```bash
 cd api_creation
 pip install -r requirements.txt
-python app.py   # :8088
+python app.py   # local :8088
+# live: http://34.93.14.93:8101
 ```
+
+**Live clock (Asia/Kolkata)**
+
+| Time | Call |
+|------|------|
+| **09:30** | `POST /models/load` then `POST /session/prepare` with `"reset_entries": true` |
+| **09:45 → 14:00** | `POST /decide` every minute (and `/feed/minute` in `live_hybrid`) |
+| After **14:00** | `/decide` is outside the API window |
+
+`/decide` accepts `datetime` from **09:45 through 14:00** inclusive. Entry uses the same window.
 
 **1) Load one OOT-week model** — always include `model_upload: true`.  
 Also set **`prediction_data_mode`** here (no separate endpoint):
@@ -90,8 +113,27 @@ Omit `prediction_data_mode` → keep current mode / `config.PREDICTION_DATA_MODE
 
 ```json
 POST /session/prepare
-{"trade_date": "2026-11-04", "expiry": "2026-11-09"}
+{"trade_date": "2026-12-22", "expiry": "2026-12-29", "reset_entries": true}
 ```
+
+Same-day prepare keeps `entries_today` unless `"reset_entries": true`. A new `trade_date` starts a clean day budget automatically.
+
+### Which expiry to pass
+
+Directional buy always trades the **next-nearest** weekly expiry, not the nearest one. Pass that date as `expiry` on prepare / feed / decide, and send wings from **that** contract.
+
+Nifty weekly expiry is **Tuesday**. If that Tuesday is a trading holiday, NSE moves expiry to the previous trading day. Next-nearest is the second upcoming expiry still open on the trade date (`ExpiryDate >= trade_date`).
+
+| Trade date | Day | Nearest expiry | **Pass this (next-nearest)** | Contract to send |
+|------------|-----|----------------|------------------------------|------------------|
+| 2026-12-21 | Mon | 2026-12-22 | **2026-12-29** | 29 Dec weekly |
+| **2026-12-22** | **Tue (expiry day)** | 2026-12-22 | **2026-12-29** | **29 Dec weekly** |
+| 2026-12-23 | Wed | 2026-12-29 | **2027-01-05** | 5 Jan weekly |
+| 2026-12-24 | Thu | 2026-12-29 | **2027-01-05** | 5 Jan weekly |
+| 2026-08-12 | Wed | 2026-08-18 | **2026-08-25** | 25 Aug weekly |
+| 2026-08-19 | Wed | 2026-08-25 | **2026-09-01** | 1 Sep weekly |
+
+**Edge case — Tuesday 22 Dec 2026 is itself expiry.** Nearest contract is 22 Dec. Directional buy skips that expiring series and uses **29 Dec 2026**. Do not pass `2026-12-22`.
 
 | Auto | Source |
 |------|--------|
@@ -107,7 +149,8 @@ Optional: `{"auto_from_disk": false}` to skip disk. `/cache/upsert` if files are
 (spot CSV currently ends ~2026-11-04; for a live day after that, keep raw files updated or use `/cache/upsert`.)
 
 Required: `expiry`, `datetime`, `spot_close`, wings…  
-Do **not** send `spot_0915` / `spot_0916`.
+Do **not** send `spot_0915` / `spot_0916`.  
+`oi` / `volume` are **not required**. The directional-buy model does not use them.
 
 **Entry input must include all 22 wings** — CE and PE for `wing_k` **0..10**, each in **raw option style** (no IV/greeks):
 
@@ -117,8 +160,6 @@ Do **not** send `spot_0915` / `spot_0916`.
 | `wing_k` | | `0..10` |
 | `strike` | `StrikePrice` | |
 | `option_close` | `Close`, `Option_Close` | last price |
-| `oi` | `OI`, `OpenInterest` | |
-| `volume` | `Volume` | |
 
 **Do not send** `iv` / `delta` / `abs_delta` / `vega` / `gamma` — if present they are **ignored**. The API fills greeks:
 
@@ -141,8 +182,8 @@ POST /decide
   "spot_low": 24293.35,
   "vix_close": 11.99,
   "wings": [
-    {"side":"CE","wing_k":0,"strike":24300.0,"option_close":255.6,"oi":1181830.0,"volume":21905.0},
-    {"side":"CE","wing_k":1,"strike":24350.0,"option_close":225.6,"oi":211120.0,"volume":8645.0},
+    {"side":"CE","wing_k":0,"strike":24300.0,"option_close":255.6},
+    {"side":"CE","wing_k":1,"strike":24350.0,"option_close":225.6},
     "... CE wing_k 2..10 + PE wing_k 0..10 — see _postman_real_enter.json ..."
   ]
 }
@@ -205,7 +246,53 @@ Exit (only the traded leg + `entry_details` from enter):
 }
 ```
 
-Missing any required raw wing field → `400`. Response `action`: `enter` | `exit` | `hold` | `no_entry`.
+Missing any required raw wing field → `400`.
+
+When `/decide` tries to enter and the strategy does **not** open a trade, `result.action` is **`no_entry`**, not `hold`. `hold` is only for an already-open trade that is still inside the 15m / TP / rev rules.
+
+```json
+POST /decide
+{
+  "mode": "entry",
+  "use_joined_features": true,
+  "datetime": "2026-08-12 14:00:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24296.75,
+  "spot_high": 24300.75,
+  "spot_low": 24293.35,
+  "vix_close": 11.99,
+  "wings": [
+    {"side":"CE","wing_k":0,"strike":24300.0,"option_close":255.6},
+    "... remaining CE wing_k 1..10 and PE wing_k 0..10, 22 wings total ..."
+  ]
+}
+```
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-08-12 14:00:00",
+  "mode": "entry",
+  "result": {
+    "action": "no_entry",
+    "reason": "andgate_not_met",
+    "n_candidates": 22,
+    "n_exact_atm_wings": 22,
+    "n_wings_in": 22,
+    "entries_today": 0,
+    "entries_remaining": 2,
+    "max_entries_per_day": 2,
+    "week": "2026-08-10"
+  }
+}
+```
+
+| `result.action` | When |
+|-----------------|------|
+| `enter` | AND-gate passed; store `entry_details` |
+| `no_entry` | Tried to enter, no trade opened. `reason` is one of `andgate_not_met`, `outside_entry_window`, `max_entries_reached`, `in_cooldown_period`, `already_in_trade` |
+| `hold` | Already in a trade; keep passing `entry_details` |
+| `exit` | Open trade closed (`take_profit` / `hold_15m` / `rev_spot`) |
 
 **Mandatory order**
 1. `POST /models/load` with `model_upload` **before** prepare/decide.
@@ -215,7 +302,7 @@ Missing any required raw wing field → `400`. Response `action`: `enter` | `exi
 
 **Daily entry cap:** app tracks `entries_today` (max **2**). Counter resets automatically on a new `trade_date`. When cap hit → `no_entry` / `max_entries_reached`. Responses include `entries_today`, `max_entries_per_day`, `entries_remaining`.
 
-- Entry signals only inside **09:46–14:00** (strategy lock).
+- Entry signals only inside **09:45–14:00** (strategy lock).
 - On `enter`, treat as **lag-1 signal** → fill next minute (BT `entry_premium` is fill; API premium is signal-bar close).
 
 ### Backtest parity (raw wings)
@@ -224,7 +311,7 @@ Against `…tuned_dsp005_tp6_rev005_max2_cd15/trade_sheet_all_latest.csv`, multi
 
 ## Per-minute feed archive + live parquet
 
-`POST /feed/minute` — call every minute to **store** spot + VIX + expiry + timestamp + 22 **raw-style** wings (option_close + oi/volume; API adds IV/greeks).
+`POST /feed/minute` — call every minute to **store** spot + VIX + expiry + timestamp + 22 **raw-style** wings (option_close; API adds IV/greeks). `oi` / `volume` are optional.
 
 Writes:
 1. **JSONL archive:** `data/live_feed/v1/nifty/one_leg_andgate_minute/{trade_date}.jsonl`
@@ -329,7 +416,7 @@ POST /feed/minute
   "spot_high": 23855.0,
   "spot_low": 23845.0,
   "vix_close": 15.5,
-  "wings": [ /* 22 wings with oi + volume */ ]
+  "wings": [ /* 22 wings: side, wing_k, strike, option_close */ ]
 }
 ```
 
@@ -342,7 +429,7 @@ POST /feed/minute
 | GET | `/health` | active week + session |
 | GET | `/strategy/config` | knobs + feature tiers |
 | POST | `/models/load` | one OOT week into RAM + optional `prediction_data_mode` |
-| POST | `/session/prepare` | day-static features + anchors |
+| POST | `/session/prepare` | day-static features + anchors; send `"reset_entries": true` to wipe entries |
 | POST | `/feed/minute` | **archive** each minute (JSONL + live parquet) |
 | GET | `/feed/status` | feed store summary |
 | GET | `/feed/minute` | fetch one stored minute |
@@ -367,13 +454,14 @@ Full verified flows with **complete JSON I/O**: [`API_TESTING.md`](API_TESTING.m
 | **B** | Enter + `take_profit` (~+6%) |
 | **B-alt** | Positive `hold_15m` exit |
 | **C** | Re-entry blocked for 15m (`in_cooldown_period` / `free_at`) |
-| **D** | Edges: no prepare, outside 09:45–14:00, missing wings, `already_in_trade`, `hold`, `andgate_not_met` |
+| **D** | Edges: no prepare, outside 09:45–14:00, missing wings, `already_in_trade`, `hold`, `andgate_not_met` (`action=no_entry`) |
 
-Automated live run (server on `:8088`):
+Automated live run (local `:8088`, or live `http://34.93.14.93:8101`):
 
 ```bash
 python _run_scenario_tests.py
-# -> _scenario_test_results.json
+python test_local_api_full.py --base-url http://34.93.14.93:8101 --n 10 --seed 42
+# -> _scenario_test_results.json / _test_local_api_full_results.json
 ```
 
 ## Smoke

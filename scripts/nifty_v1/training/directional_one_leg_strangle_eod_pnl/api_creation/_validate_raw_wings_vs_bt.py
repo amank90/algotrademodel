@@ -58,15 +58,9 @@ def _build_raw_wings_from_processed(
                 (day["CE_PE"] == side) & (day["StrikePrice"].astype(float) == float(strike))
             ]
             if hit.empty:
-                # nearest strike on that side
-                sub = day.loc[day["CE_PE"] == side]
-                if sub.empty:
-                    raise RuntimeError(f"no {side} rows")
-                idx = (sub["StrikePrice"].astype(float) - float(strike)).abs().idxmin()
-                row = sub.loc[idx]
-                strike = float(row["StrikePrice"])
-            else:
-                row = hit.iloc[0]
+                # Exact wing missing from this minute — omit it; do not substitute.
+                continue
+            row = hit.iloc[0]
             wings.append(
                 {
                     "side": side,

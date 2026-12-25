@@ -533,11 +533,23 @@ def build_trend(repo: Path) -> pd.DataFrame:
     return out
 
 
-def load_option_window(repo: Path, year: int) -> pd.DataFrame:
+def load_option_window(
+    repo: Path,
+    year: int,
+    *,
+    start: pd.Timestamp | None = None,
+    end: pd.Timestamp | None = None,
+) -> pd.DataFrame:
     fp = option_path(repo, year)
+    filters = []
+    if start is not None:
+        filters.append(("Datetime", ">=", pd.Timestamp(start)))
+    if end is not None:
+        filters.append(("Datetime", "<", pd.Timestamp(end)))
     df = pd.read_parquet(
         fp,
         columns=["Datetime", "ExpiryDate", "StrikePrice", "CE_PE", "Option_Close", "Spot_Close", "IV", "Delta", "Gamma", "Vega"],
+        filters=filters or None,
     )
     df["Datetime"] = pd.to_datetime(df["Datetime"])
     minute = df["Datetime"].dt.hour * 60 + df["Datetime"].dt.minute
@@ -795,3 +807,180 @@ def run_all(repo: Path | None = None, *, years: list[int] | None = None, skip_ex
     ).to_csv(odir / "FEATURE_CATALOG.csv", index=False)
     print(f"Done. Files: {len(written)}")
     return odir
+
+
+def combine_path(repo: Path, year: int, quarter: int) -> Path:
+    return out_dir(repo) / (
+        f"NIFTY_COMBINED_ONE_LEG_NEXT_NEAREST_0945_1400_{year}_Q{quarter}_1m.parquet"
+    )
+
+
+def _norm_join_frame(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    out["Datetime"] = pd.to_datetime(out["Datetime"])
+    if "TradeDate" in out.columns:
+        out["TradeDate"] = pd.to_datetime(out["TradeDate"]).dt.normalize()
+    out["ExpiryDate"] = pd.to_datetime(out["ExpiryDate"]).dt.normalize()
+    out["side"] = out["side"].astype(str).str.upper()
+    out["wing_k"] = out["wing_k"].astype(int)
+    out["strike"] = out["strike"].astype(float)
+    return out
+
+
+def latest_combine_datetime(repo: Path) -> pd.Timestamp | None:
+    mx: pd.Timestamp | None = None
+    folder = out_dir(repo)
+    for fp in sorted(folder.glob("NIFTY_COMBINED_ONE_LEG_NEXT_NEAREST_0945_1400_*_1m.parquet")):
+        try:
+            s = pd.read_parquet(fp, columns=["Datetime"])["Datetime"]
+        except Exception:
+            continue
+        if s.empty:
+            continue
+        cand = pd.Timestamp(pd.to_datetime(s).max())
+        if mx is None or cand > mx:
+            mx = cand
+    return mx
+
+
+def missing_combine_target_rows(repo: Path, through: str | pd.Timestamp) -> pd.DataFrame:
+    """Target rows through `through` whose join keys are not already in combine."""
+    through_ts = pd.Timestamp(through).normalize()
+    latest = latest_combine_datetime(repo)
+    if latest is not None and latest.normalize() > through_ts:
+        return pd.DataFrame()
+    start_day = (
+        latest.normalize()
+        if latest is not None
+        else through_ts - pd.Timedelta(days=60)
+    )
+    missing_parts: list[pd.DataFrame] = []
+    for year in range(int(start_day.year), int(through_ts.year) + 1):
+        for quarter in (1, 2, 3, 4):
+            tgt_fp = target_path(repo, year, quarter)
+            if not tgt_fp.exists():
+                continue
+            target = _norm_join_frame(pd.read_parquet(tgt_fp))
+            target = target.loc[
+                (target["TradeDate"] >= start_day) & (target["TradeDate"] <= through_ts)
+            ]
+            if target.empty:
+                continue
+            dest = combine_path(repo, year, quarter)
+            if dest.exists():
+                have = _norm_join_frame(pd.read_parquet(dest, columns=JOIN_KEYS))
+                keyed = target.merge(have.assign(_have=1), on=JOIN_KEYS, how="left")
+                target = keyed.loc[keyed["_have"].isna()].drop(columns=["_have"])
+            if not target.empty:
+                missing_parts.append(target)
+    if not missing_parts:
+        return pd.DataFrame()
+    return pd.concat(missing_parts, ignore_index=True)
+
+
+def catch_up_combine_through(
+    through: str | pd.Timestamp,
+    *,
+    repo: Path | None = None,
+) -> dict:
+    """
+    Append combine features only for target minutes missing through `through`.
+
+    Existing combine rows are left unchanged. Does not rebuild a full year.
+    """
+    repo = repo or find_repo_dir()
+    through_ts = pd.Timestamp(through).normalize()
+    latest = latest_combine_datetime(repo)
+    out: dict = {
+        "ok": True,
+        "through": str(through_ts.date()),
+        "latest_combine_before": None if latest is None else str(latest),
+        "n_missing_rows": 0,
+        "wrote_files": [],
+        "up_to_date": False,
+    }
+    missing = missing_combine_target_rows(repo, through_ts)
+    out["n_missing_rows"] = int(len(missing))
+    if missing.empty:
+        out["up_to_date"] = True
+        out["note"] = (
+            f"combine already has every target minute through {through_ts.date()}"
+        )
+        return out
+
+    vix = load_vix(repo)
+    trend = build_trend(repo)
+    years = list(range(int(missing["TradeDate"].min().year), int(through_ts.year) + 1))
+    # Winrate is a prior-day rolling rate, so include earlier target years already on disk.
+    winrate_years = sorted(set(list_years(repo) + years))
+    winrate = build_winrate(repo, winrate_years)
+    session_days = pd.DatetimeIndex(
+        pd.to_datetime(trend["Datetime"]).dt.normalize().unique()
+    ).sort_values()
+    prior_day = {
+        pd.Timestamp(session_days[i]): (pd.Timestamp(session_days[i - 1]) if i else pd.NaT)
+        for i in range(len(session_days))
+    }
+
+    missing = _norm_join_frame(missing)
+    for year, year_rows in missing.groupby(missing["TradeDate"].dt.year, sort=True):
+        year = int(year)
+        first_day = pd.Timestamp(year_rows["TradeDate"].min()).normalize()
+        prior = prior_day.get(first_day, pd.NaT)
+        load_start = pd.Timestamp(prior).normalize() if pd.notna(prior) else first_day
+        load_end = through_ts + pd.Timedelta(days=1)
+        tapes = []
+        for tape_year in range(int(load_start.year), year + 1):
+            if not option_path(repo, tape_year).exists():
+                continue
+            tapes.append(
+                load_option_window(
+                    repo,
+                    tape_year,
+                    start=load_start,
+                    end=load_end,
+                )
+            )
+        if not tapes:
+            out["ok"] = False
+            out["note"] = f"no PROCESSED option tape for missing combine year {year}"
+            return out
+        tape = pd.concat(tapes, ignore_index=True)
+        keys = year_rows[["ExpiryDate", "strike", "side"]].drop_duplicates()
+        tape = tape.merge(keys, on=["ExpiryDate", "strike", "side"], how="inner")
+        tape = tape.merge(vix, on="Datetime", how="left")
+        lookup = _as_lookup(tape)
+        featured = attach_features(year_rows, lookup, trend, winrate, prior_day)
+        for quarter, q_rows in featured.groupby(
+            ((featured["TradeDate"].dt.month - 1) // 3 + 1), sort=True
+        ):
+            dest = combine_path(repo, year, int(quarter))
+            if dest.exists():
+                old = pd.read_parquet(dest)
+                merged = pd.concat([old, q_rows], ignore_index=True)
+            else:
+                merged = q_rows
+            merged = _norm_join_frame(merged)
+            merged = merged.drop_duplicates(JOIN_KEYS, keep="first")
+            merged = merged.sort_values(JOIN_KEYS).reset_index(drop=True)
+            merged.to_parquet(dest, index=False)
+            out["wrote_files"].append(
+                {
+                    "path": str(dest),
+                    "appended_rows": int(len(q_rows)),
+                    "rows_after": int(len(merged)),
+                }
+            )
+            print(
+                f"  appended {dest.name} +{len(q_rows):,} rows -> {len(merged):,}",
+                flush=True,
+            )
+        del tape, lookup, featured
+
+    latest_after = latest_combine_datetime(repo)
+    out["latest_combine_after"] = None if latest_after is None else str(latest_after)
+    out["up_to_date"] = latest_after is not None and latest_after.normalize() >= through_ts
+    out["note"] = (
+        f"appended {out['n_missing_rows']} missing combine row(s) through {through_ts.date()}"
+    )
+    return out

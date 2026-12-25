@@ -133,15 +133,24 @@ def build_candidate_features(
         return [], {"ok": False, "note": "no candidates"}
 
     rows_tgt = []
+    kept: list[dict[str, Any]] = []
     for c in candidates:
+        try:
+            wing_k = int(c["wing_k"])
+            pe_strike = float(c["pe_strike"])
+            ce_strike = float(c["ce_strike"])
+        except Exception:
+            # Missing wing fields — leave the wing out; do not invent strikes.
+            continue
+        kept.append(c)
         rows_tgt.append(
             {
                 "Datetime": ts,
                 "TradeDate": td,
                 "ExpiryDate": exp,
-                "wing_k": int(c["wing_k"]),
-                "pe_strike": float(c["pe_strike"]),
-                "ce_strike": float(c["ce_strike"]),
+                "wing_k": wing_k,
+                "pe_strike": pe_strike,
+                "ce_strike": ce_strike,
                 "pe_offset": float(c.get("pe_offset", np.nan)),
                 "ce_offset": float(c.get("ce_offset", np.nan)),
                 "Spot_Close": float(
@@ -163,6 +172,9 @@ def build_candidate_features(
                 "y_pos_120m": np.nan,
             }
         )
+    if not rows_tgt:
+        return [], {"ok": False, "note": "no complete wings in input"}
+    candidates = kept
     tgt = pd.DataFrame(rows_tgt)
     # expiry rank among candidates' day — treat request expiry as next-nearest if needed
     tgt["is_nearest_expiry"] = 0.0
