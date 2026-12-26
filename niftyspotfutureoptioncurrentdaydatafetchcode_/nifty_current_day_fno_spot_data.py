@@ -1,7 +1,8 @@
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from io import StringIO
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -14,6 +15,7 @@ import sys
 import redis
 
 source = "WEBAPI"
+OUTPUT_ROOT = Path(__file__).resolve().parents[2] / "data" / "algotrading"
 
 if len(sys.argv) < 2:
     print("user account not mentioned to run the strategy, shutting....")
@@ -148,7 +150,12 @@ if not is_exchange_holidays_list_fetched:
     exit(0)
 print("fetched market holidays list....")
 
-today_datetime = datetime.now(tz=ZoneInfo('Asia/Kolkata'))
+# Optional 2nd arg: trade date YYYY-MM-DD (default: today IST)
+if len(sys.argv) > 2:
+    today_datetime = datetime.strptime(sys.argv[2], "%Y-%m-%d").replace(tzinfo=ZoneInfo('Asia/Kolkata'))
+else:
+    today_datetime = datetime.now(tz=ZoneInfo('Asia/Kolkata'))
+print("trade date:", today_datetime.date())
 
 
 def set_constants():
@@ -297,6 +304,7 @@ def get_futures_exchange_instrument_ids():
 while True:
     symbol = constants.NIFTY
     if not is_market_open_today():
+        print(today_datetime.date(), "market closed (holiday/weekend) — nothing fetched")
         break
     st_debug = datetime.now(tz=ZoneInfo('Asia/Kolkata'))
     start_time_str = f"{today_datetime.date().strftime('%b')} {today_datetime.date().strftime('%d')} {today_datetime.date().strftime('%Y')} 091500"
@@ -322,7 +330,9 @@ while True:
         day_low = min(day_low, low_price)
         day_high = max(day_high, high_price)
     df = pd.DataFrame(spot_data, columns=spot_data_columns)
-    df.to_csv(f"./algotrading/nifty_spot_data/{today_datetime.date()}.csv", index=False)
+    spot_out = OUTPUT_ROOT / "nifty_spot_data" / f"{today_datetime.date()}.csv"
+    spot_out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(spot_out, index=False)
 
     # fetch index futures data
     future_data_column = ['Datetime', 'ExpiryDate', 'Open', 'High', 'Low', 'Close', 'Volume', 'OpenInterest']
@@ -346,7 +356,9 @@ while True:
             open_interest = int(parsed_candle[6])
             future_data.append([formatted_date_time, expiry_date, open_price, high_price, low_price, close_price, volume, open_interest])
     df = pd.DataFrame(future_data, columns=future_data_column)
-    df.to_csv(f"./algotrading/nifty_future_data/{today_datetime.date()}.csv", index=False)
+    future_out = OUTPUT_ROOT / "nifty_future_data" / f"{today_datetime.date()}.csv"
+    future_out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(future_out, index=False)
 
     # fetch index option data
     option_data_column = ['Datetime', 'ExpiryDate', 'StrikePrice', 'CE/PE', 'Open', 'High', 'Low', 'Close', 'Volume', 'OpenInterest']
@@ -375,7 +387,9 @@ while True:
             open_interest = int(parsed_candle[6])
             option_data.append([formatted_date_time, expiry_date, strike_price, option_type, open_price, high_price, low_price, close_price, volume, open_interest])
     df = pd.DataFrame(option_data, columns=option_data_column)
-    df.to_csv(f"./algotrading/nifty_option_data/{today_datetime.date()}.csv", index=False)
+    option_out = OUTPUT_ROOT / "nifty_option_data" / f"{today_datetime.date()}.csv"
+    option_out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(option_out, index=False)
     et_debug = datetime.now(tz=ZoneInfo('Asia/Kolkata'))
     print((et_debug - st_debug).total_seconds() / 60)
     print(today_datetime, "nifty current day spot, fno data cron job complete")

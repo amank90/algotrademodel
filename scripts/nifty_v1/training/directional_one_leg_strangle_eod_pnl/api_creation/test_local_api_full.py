@@ -480,7 +480,7 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
             code=code,
             body=body,
         )
-        weekly = {"oot_monday": week, "execute_notebook": False}
+        weekly = {"oot_monday": week, "plan_only": True}
         code, body = client.post("/train/weekly", weekly)
         _record(
             rows,

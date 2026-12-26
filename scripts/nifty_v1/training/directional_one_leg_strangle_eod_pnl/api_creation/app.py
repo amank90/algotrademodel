@@ -13,8 +13,12 @@ Historical testing (default):
 """
 from __future__ import annotations
 
+import fcntl
+import os
+import sys
 import time
 from datetime import date, time as dt_time
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -22,6 +26,11 @@ import pandas as pd
 from flask import Flask, jsonify, request
 
 from config import (
+    DAILY_DATA_DAY_OF_WEEK,
+    DAILY_DATA_PIPELINE_ENABLED,
+    DAILY_FETCH_NIFTY_TIME,
+    DAILY_FETCH_VIX_TIME,
+    DAILY_PROMOTE_TIME,
     EOD_DATA_DAY_OF_WEEK,
     EOD_DATA_HOUR,
     EOD_DATA_MINUTE,
@@ -30,6 +39,7 @@ from config import (
     MODEL_DIR,
     ON_THE_FLY_FEATURE_KEYS,
     PRECOMPUTED_FEATURE_KEYS,
+    SCHEDULER_LOCK_PATH,
     STRATEGY,
     WEEKLY_TRAIN_DAY_OF_WEEK,
     WEEKLY_TRAIN_ENABLED,
@@ -1052,8 +1062,24 @@ def data_source_status():
                 "minute": EOD_DATA_MINUTE,
                 "scheduler": "apscheduler_cron",
             },
+            "daily_data": {
+                "enabled": DAILY_DATA_PIPELINE_ENABLED,
+                "day_of_week": DAILY_DATA_DAY_OF_WEEK,
+                "fetch_nifty": "%02d:%02d" % DAILY_FETCH_NIFTY_TIME,
+                "fetch_vix": "%02d:%02d" % DAILY_FETCH_VIX_TIME,
+                "promote": "%02d:%02d" % DAILY_PROMOTE_TIME,
+            },
+            "scheduler": scheduler_status(),
         }
     )
+
+
+@app.get("/data/daily/status")
+def data_daily_status():
+    from daily_data_jobs import status as daily_status
+    from eod_data_jobs import read_last_status as eod_last_status
+
+    return _ok({"ok": True, "daily_data": daily_status(), "eod_data": eod_last_status(), "scheduler": scheduler_status()})
 
 
 @app.post("/data/parquet/compact")
@@ -1074,9 +1100,16 @@ def data_overlay_materialize():
 
 @app.get("/train/weekly/status")
 def train_weekly_status():
-    from weekly_train_job import last_run
+    from weekly_train_job import last_run, read_last_status
 
-    return _ok({"ok": True, "last_run": last_run(), "scheduler_enabled": WEEKLY_TRAIN_ENABLED})
+    return _ok(
+        {
+            "ok": True,
+            "last_status": read_last_status(),
+            "last_run": last_run(),
+            "scheduler_enabled": WEEKLY_TRAIN_ENABLED,
+        }
+    )
 
 
 @app.get("/train/validate")
@@ -1098,94 +1131,128 @@ def train_validate_pipeline():
 def train_weekly_run():
     """
     Manually trigger the weekly train job.
-    Body optional: {"oot_monday":"YYYY-MM-DD","execute_notebook":true}
+    Body optional: {"oot_monday":"YYYY-MM-DD","train":true,"force":false,"plan_only":false}
+    ("execute_notebook" is accepted as a legacy alias for "train").
+    plan_only=true is read-only: target week + data readiness, nothing written.
     """
     t0 = time.perf_counter()
     body = request.get_json(force=True, silent=True) or {}
-    from weekly_train_job import run_weekly_train
+    from weekly_train_job import plan_weekly_train, run_weekly_train
 
-    execute = body.get("execute_notebook", True)
-    if isinstance(execute, str):
-        execute = execute.lower() in ("1", "true", "yes")
+    def _flag(name: str, default: bool) -> bool:
+        v = body.get(name, default)
+        if isinstance(v, str):
+            return v.lower() in ("1", "true", "yes")
+        return bool(v)
+
+    if _flag("plan_only", False):
+        return _ok({"ok": True, "plan": plan_weekly_train(oot_monday=body.get("oot_monday"))}, t0=t0)
+
+    train = _flag("train", _flag("execute_notebook", True))
     result = run_weekly_train(
         oot_monday=body.get("oot_monday"),
-        execute_notebook=bool(execute),
+        train=train,
+        force=_flag("force", False),
     )
     status = 200 if result.get("ok") else 500
     return _ok(result, status=status, t0=t0)
 
 
-def _start_weekly_scheduler() -> None:
-    global _scheduler
-    if not WEEKLY_TRAIN_ENABLED:
-        print("Weekly train scheduler: disabled (WEEKLY_TRAIN_ENABLED=False)")
-        return
+_scheduler_lock_fh = None
+_scheduler_note = "not started"
+
+
+def _add_cron(job_id: str, func, *, day_of_week: str, hour: int, minute: int, desc: str) -> None:
+    _scheduler.add_job(
+        func,
+        trigger="cron",
+        day_of_week=day_of_week,
+        hour=int(hour),
+        minute=int(minute),
+        id=job_id,
+        name=desc,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=15 * 60,
+    )
+    print(f"Scheduler: {job_id:<17} {day_of_week} {int(hour):02d}:{int(minute):02d} Asia/Kolkata — {desc}")
+
+
+def _acquire_scheduler_lock() -> bool:
+    """One scheduler per machine: the first API process to start holds the lock for its lifetime."""
+    global _scheduler_lock_fh
+    SCHEDULER_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(SCHEDULER_LOCK_PATH, "a+")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        return False
+    fh.seek(0)
+    fh.truncate()
+    fh.write(f"pid={os.getpid()}\n")
+    fh.flush()
+    _scheduler_lock_fh = fh
+    return True
+
+
+def start_schedulers() -> None:
+    """
+    Register all cron jobs (Asia/Kolkata):
+      mon-fri 17:00 fetch NIFTY, 17:15 fetch VIX, 17:30 promote, 18:00 PROCESSED + target
+      sun 18:30 weekly train
+    Daily steps no-op on NSE holidays (see daily_data_jobs.py).
+    """
+    global _scheduler_note
     if _scheduler is None:
-        print("Weekly train scheduler: APScheduler not installed")
+        _scheduler_note = "APScheduler not installed"
+        print("Scheduler:", _scheduler_note)
         return
+    if _scheduler.running:
+        return
+    if not _acquire_scheduler_lock():
+        _scheduler_note = f"not started — another API process holds {SCHEDULER_LOCK_PATH}"
+        print("Scheduler:", _scheduler_note)
+        return
+    from daily_data_jobs import run_step
     from weekly_train_job import run_weekly_train
 
-    # Avoid duplicate jobs on reload
-    try:
-        _scheduler.remove_job("weekly_train")
-    except Exception:
-        pass
-    _scheduler.add_job(
-        lambda: run_weekly_train(execute_notebook=True),
-        trigger="cron",
-        day_of_week=WEEKLY_TRAIN_DAY_OF_WEEK,
-        hour=int(WEEKLY_TRAIN_HOUR),
-        minute=int(WEEKLY_TRAIN_MINUTE),
-        id="weekly_train",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    if not _scheduler.running:
-        _scheduler.start()
-    print(
-        f"Weekly train scheduler: every {WEEKLY_TRAIN_DAY_OF_WEEK} "
-        f"{WEEKLY_TRAIN_HOUR:02d}:{WEEKLY_TRAIN_MINUTE:02d} Asia/Kolkata"
-    )
+    if DAILY_DATA_PIPELINE_ENABLED:
+        for step, (hh, mm), desc in (
+            ("fetch_nifty", DAILY_FETCH_NIFTY_TIME, "fetch NIFTY spot/futures/options for today"),
+            ("fetch_vix", DAILY_FETCH_VIX_TIME, "fetch India VIX for today"),
+            ("promote", DAILY_PROMOTE_TIME, "promote today's data/algotrading CSVs into raw files"),
+        ):
+            _add_cron(f"daily_{step}", partial(run_step, step), day_of_week=DAILY_DATA_DAY_OF_WEEK,
+                      hour=hh, minute=mm, desc=desc)
+    else:
+        print("Scheduler: daily fetch/promote disabled (DAILY_DATA_PIPELINE_ENABLED=False)")
+    if EOD_PROCESSED_ENABLED or EOD_TARGET_ENABLED:
+        _add_cron("daily_eod", partial(run_step, "eod"), day_of_week=EOD_DATA_DAY_OF_WEEK,
+                  hour=EOD_DATA_HOUR, minute=EOD_DATA_MINUTE, desc="PROCESSED + target for today")
+    else:
+        print("Scheduler: EOD PROCESSED/target disabled (EOD_*_ENABLED=False)")
+    if WEEKLY_TRAIN_ENABLED:
+        _add_cron("weekly_train", partial(run_weekly_train, train=True), day_of_week=WEEKLY_TRAIN_DAY_OF_WEEK,
+                  hour=WEEKLY_TRAIN_HOUR, minute=WEEKLY_TRAIN_MINUTE, desc="train next Monday's OOT week")
+    else:
+        print("Scheduler: weekly train disabled (WEEKLY_TRAIN_ENABLED=False)")
+    _scheduler.start()
+    _scheduler_note = f"running in pid {os.getpid()}"
 
 
-def _start_eod_data_scheduler() -> None:
-    """Register EOD PROCESSED + target jobs when either flag is on (default both off)."""
-    global _scheduler
-    either = EOD_PROCESSED_ENABLED or EOD_TARGET_ENABLED
-    if not either:
-        print(
-            "EOD data scheduler: disabled "
-            "(EOD_PROCESSED_ENABLED=False, EOD_TARGET_ENABLED=False)"
-        )
-        return
-    if _scheduler is None:
-        print("EOD data scheduler: APScheduler not installed")
-        return
-    from eod_data_jobs import run_eod_data_refresh
-
-    try:
-        _scheduler.remove_job("eod_data_refresh")
-    except Exception:
-        pass
-    _scheduler.add_job(
-        run_eod_data_refresh,
-        trigger="cron",
-        day_of_week=EOD_DATA_DAY_OF_WEEK,
-        hour=int(EOD_DATA_HOUR),
-        minute=int(EOD_DATA_MINUTE),
-        id="eod_data_refresh",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    if not _scheduler.running:
-        _scheduler.start()
-    print(
-        f"EOD data scheduler: {EOD_DATA_DAY_OF_WEEK} "
-        f"{EOD_DATA_HOUR:02d}:{EOD_DATA_MINUTE:02d} Asia/Kolkata "
-        f"(processed={EOD_PROCESSED_ENABLED}, target={EOD_TARGET_ENABLED})"
-    )
+def scheduler_status() -> dict[str, Any]:
+    if _scheduler is None or not _scheduler.running:
+        return {"running": False, "note": _scheduler_note}
+    return {
+        "running": True,
+        "note": _scheduler_note,
+        "jobs": [
+            {"id": j.id, "name": j.name, "next_run": None if j.next_run_time is None else j.next_run_time.isoformat()}
+            for j in _scheduler.get_jobs()
+        ],
+    }
 
 
 if __name__ == "__main__":
@@ -1194,6 +1261,7 @@ if __name__ == "__main__":
         print("Preloaded:", info.get("oot_week"), info.get("n_boosters"), "boosters")
     except Exception as e:
         print("Preload skipped:", e)
-    _start_weekly_scheduler()
-    _start_eod_data_scheduler()
+    start_schedulers()
     app.run(host="0.0.0.0", port=8088, threaded=True)
+elif os.path.basename(sys.argv[0] if sys.argv else "") == "gunicorn":
+    start_schedulers()

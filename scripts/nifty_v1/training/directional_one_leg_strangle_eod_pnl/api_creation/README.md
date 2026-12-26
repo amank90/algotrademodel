@@ -356,38 +356,81 @@ Flip to `hybrid` + set `LIVE_CUTOVER_DATE` (e.g. `"2026-12-01"`) when live saved
 
 `GET /data/source` · `POST /data/parquet/compact` · `POST /data/overlay/materialize`
 
-### Cron jobs (APScheduler inside Flask — all default OFF)
+### Cron jobs (APScheduler inside Flask — all ON)
 
-Timezone: **Asia/Kolkata**. Requires `apscheduler`. Jobs start only when their enable flag(s) are True. Status: `GET /data/source` → `weekly_train` / `eod_data`, and `GET /train/weekly/status`.
+Timezone: **Asia/Kolkata**. Requires `apscheduler`. Schedulers start under both `python app.py` and `gunicorn app:app`; the first API process to start takes `data/live_feed/v1/nifty/parquet/scheduler.lock`, so only one process schedules (restart the API after changing `config.py`). Status: `GET /data/daily/status` (jobs + next run times + today's step state), `GET /data/source` → `scheduler`, `GET /train/weekly/status`.
 
-| Job id | Flag(s) in `config.py` | Default schedule | What it does |
-|--------|------------------------|------------------|--------------|
-| `eod_data_refresh` | `EOD_PROCESSED_ENABLED` and/or `EOD_TARGET_ENABLED` | Mon–Fri **18:30** (`EOD_DATA_*`) | After raw options land: (1) append new minutes into `NIFTY_OPTION_PROCESSED_{year}`; (2) append latest day into one-leg **next_nearest** target (for `wing_winrate_*`) |
-| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:00** (`WEEKLY_TRAIN_*`) | Compact live parquet → materialize hybrid overlay → execute patched `pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb` |
+| Job id | Flag in `config.py` | Schedule | What it does |
+|--------|---------------------|----------|--------------|
+| `daily_fetch_nifty` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:00** | `nifty_current_day_fno_spot_data.py DM372 <today>` → `data/algotrading/nifty_{spot,future,option}_data/<today>.csv` |
+| `daily_fetch_vix` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:15** | `indiavix_current_day_spot_data.py DM372 <today>` → `data/algotrading/indiavix_spot_data/<today>.csv` |
+| `daily_promote` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:30** | `promote_algotrading_daily_to_raw.py --date <today>` → `NIFTY_OPTION_{year}.parquet`, `NIFTY_SPOT.csv`, `INDIA_VIX_1m_*` (dates already present are skipped) |
+| `daily_eod` | `EOD_PROCESSED_ENABLED` / `EOD_TARGET_ENABLED` | Mon–Fri **18:00** | `eod_data_jobs.py`: append new minutes into `NIFTY_OPTION_PROCESSED_{year}`, then label every PROCESSED day missing from the one-leg **next_nearest** target |
+| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:30** | Append missing PROCESSED / target / combine through Friday → train next Monday's OOT week into `MODEL_DIR` (`weekly_train_job.py`) |
 
-**Not in this API:** promoting live day parquet shards into canonical raw (`NIFTY_OPTION_*` / spot) is a **separate external cron**.
+#### Daily data pipeline (`daily_data_jobs.py`)
+
+- **Holidays:** every daily step first checks the NSE calendar (Upstox holiday list, cached in `nse_holidays/<year>.json`, plus weekday). Holiday/weekend → logs `SKIP … market closed` and runs nothing. NSE special sessions (e.g. Muhurat) count as trading days.
+- **No duplicates:** a step that already succeeded for a date is not re-run (`state/<date>.json`); per-step file locks block overlapping runs; promote/PROCESSED/target only append missing dates/minutes.
+- **Ordering:** promote waits for a still-running fetch; eod waits for a still-running promote.
+- **Checks:** fetch = that day's CSVs exist with rows (the fetch scripts exit 0 even on errors); promote = raw options/spot/VIX contain the day; eod = target reaches the day.
+- **Needs** `REDIS_CLIENT_PNL_PASSWORD` in the API process environment (fetch fails fast with a clear log line otherwise). Client id: `DAILY_FETCH_CLIENT_ID`.
+- **Logs** → `data/api_logs/v1/nifty/directional_buy/daily_data/`: `daily_data.log`, `runs.jsonl`, `last_status.json`, `state/<date>.json`, `output/<date>/<step>.log` (full script output), plus `daily_data_<step>` events in the API `events.log`.
+- **CLI:** `python daily_data_jobs.py --step all|fetch_nifty|fetch_vix|promote|eod [--date YYYY-MM-DD] [--force]` · `--check-calendar --date …` · `--status`.
 
 #### EOD job details
 
-No HTTP trigger — Flask `BackgroundScheduler` only.
+No HTTP trigger — Flask `BackgroundScheduler` (`daily_eod`, run as a subprocess via `daily_data_jobs.py`).
 
-After the day’s **raw** `NIFTY_OPTION_{year}.parquet` (+ spot) is updated, the job does:
+After the day’s **raw** `NIFTY_OPTION_{year}.parquet` (+ spot) is updated by the 17:30 promote, the job does:
 
-1. **PROCESSED** (`EOD_PROCESSED_ENABLED`, default **False**) — latest year only: if raw max `Datetime` ≤ PROCESSED max → **skip (no write)**; else append only newer minutes (same BS path as `process_nifty_option_data.ipynb`).
-2. **Target** (`EOD_TARGET_ENABLED`, default **False**) — if latest PROCESSED `TradeDate` is **already** in  
-   `target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400` → **skip (no write)**; else append that day only. Needed for `wing_winrate_*`.
+1. **PROCESSED** (`EOD_PROCESSED_ENABLED`) — latest year only: if raw max `Datetime` ≤ PROCESSED max → **skip (no write)**; else append only newer minutes (same BS path as `process_nifty_option_data.ipynb`).
+2. **Target** (`EOD_TARGET_ENABLED`) — labels every PROCESSED day not yet in  
+   `target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400` (missing minutes only). Needed for `wing_winrate_*`.
 
 Idempotent: no latest data → neither step rewrites files; no duplicate bars / target rows.
+Target labels every PROCESSED day after the latest labelled day, so a missed run is caught up next time (no gaps).
+
+CLI (ignores the EOD_* flags): `python eod_data_jobs.py` · `--trade-date YYYY-MM-DD` · `--status`.
+Logs → `data/api_logs/v1/nifty/directional_buy/eod_data/` (`eod_data.log`, `runs.jsonl`, `last_status.json`)
+plus an `eod_data_refresh` event in the API `events.log`.
 
 #### Weekly train details
 
-- From-raw policy each weekly run: rebuild **target** from raw options (`FORCE_REBUILD`),
-  rebuild **combine** with raw spot + latest VIX (`COMBINE_SKIP_EXISTING=False`),
-  delete/rebuild **joined cache**, then train missing OOT week(s)
-- `WEEKLY_TRAIN_MODEL_GROUP` matches the aug24–nov2026 pipeline notebook output tree
-- Manual: `POST /train/weekly` `{"execute_notebook": false}` (compact+overlay only) or `true` (also execute notebook; needs papermill/jupyter)
-- Validate vs pipeline outputs: `GET /train/validate` (or `python validate_train_pipeline.py`)
-- Serving note: `MODEL_DIR` still points at the prod rolling tree; promote/copy new weeks or retarget `MODEL_DIR` to serve pipeline weeks
+Scheduled Sunday 18:30 (any time after Friday close works; raw options/spot/VIX promoted and daily EOD target normally already appended).
+Prediction week = Monday after the last completed Friday; `train_end` = that Friday.
+
+1. Compact live day-parquet shards.
+2. Append-only catch-up through `train_end` — nothing is rebuilt:
+   raw → `NIFTY_OPTION_PROCESSED_{year}` (newer minutes only) → target (unlabelled days/minutes only)
+   → combine (only target minutes missing from combine; existing combine rows reused, dedup on write).
+3. Guard: the week ending `train_end` must be in PROCESSED, target and combine, else the job fails
+   (no training on stale data).
+4. Train the 4 horizons for the prediction week from existing target + combine
+   (joins only the quarters covering the 6-month window; same Part C config/helpers as
+   `pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb`).
+5. Publish atomically to `MODEL_DIR/<OOT Monday>/{10m,15m,20m,30m}/` (`lgbm_binary_pos.pkl`,
+   `features.csv`, `summary.json`, thresholds, importance). Then `POST /models/load` that week.
+
+Idempotent: a second run appends nothing and skips an already-published week (`force` retrains;
+the old week folder is kept under `MODEL_DIR/_replaced_weeks/`). Training runs in a child process;
+manifest → `data/live_feed/v1/nifty/parquet/train_runs/manifest_<OOT>.json`.
+
+```bash
+python weekly_train_job.py --plan-only        # read-only plan + data readiness
+python weekly_train_job.py                    # catch-up + train next week
+python weekly_train_job.py --oot-monday 2026-12-28 --force
+python weekly_train_job.py --status           # last run success/failure + recent log lines
+```
+
+Logs (append-only) → `data/api_logs/v1/nifty/directional_buy/weekly_train/`:
+`weekly_train.log` (START / step lines / SUCCESS or FAILED), `runs.jsonl` (one summary per run),
+`last_status.json` (running / success / failed), `runs/<run_id>.log` (full console output).
+Each run also appends a `weekly_train` event to the API `events.jsonl` / `events.log`.
+`GET /train/weekly/status` returns `last_status`.
+
+Manual via API: `POST /train/weekly` `{"plan_only": true}` (read-only), `{}` (full run),
+`{"train": false}` (data catch-up only), `{"oot_monday": "YYYY-MM-DD", "force": true}`.
 
 #### Standalone backlog trainer (not Flask)
 
