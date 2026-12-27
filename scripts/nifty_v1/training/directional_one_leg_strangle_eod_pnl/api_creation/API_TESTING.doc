@@ -2,7 +2,9 @@
 <head><meta charset='utf-8'>
 <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
 <style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;}h1{font-size:18pt;}h2{font-size:14pt;}h3{font-size:12pt;}pre{font-family:Consolas,monospace;font-size:8pt;background:#f3f3f3;padding:8px;white-space:pre-wrap;word-wrap:break-word;}table{border-collapse:collapse;width:100%;margin:8px 0;}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top;}code{font-family:Consolas,monospace;}</style></head><body>
-<h1>API testing guide - AND-gate live Flask (<code>:8088</code> / live <code>:8101</code>)</h1>
+<h1>Directional buy API testing guide (<code>:8088</code> / live <code>:8101</code>)</h1>
+<p>&nbsp;</p>
+<p>This guide is for the <b>directional buy</b> strategy: buy one CE or PE on the <b>next-nearest</b> Nifty expiry.</p>
 <p>&nbsp;</p>
 <p>Verified against strategy lock</p>
 <p><code>backtest_andgate_..._tuned_dsp005_tp6_rev005_max2_cd15</code></p>
@@ -14,42 +16,139 @@
 <p>All <code>/decide</code> bodies below are <b>full JSON</b> (22 wings where required). Matching fixtures also live next to this file as <code>_postman_*.json</code>.</p>
 <p>Each step shows <b>Input</b> then the captured live <b>Output</b> immediately below (from <code>_api_scenario_outputs.json</code>).</p>
 <p>&nbsp;</p>
+<h3>Live clock (Asia/Kolkata)</h3>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Time</th>
+<th>Call</th>
+</tr>
+<tr>
+<td>09:30</td>
+<td>POST /models/load then POST /session/prepare with &quot;reset_entries&quot;: true</td>
+</tr>
+<tr>
+<td>09:45 → 14:00</td>
+<td>POST /decide every minute (/feed/minute too in live_hybrid)</td>
+</tr>
+<tr>
+<td>After 14:00</td>
+<td>/decide is outside the API window</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p><code>/decide</code> accepts <code>datetime</code> from <b>09:45 through 14:00</b> inclusive. Entry uses the same window.</p>
+<p>&nbsp;</p>
+<h3>Which expiry to pass</h3>
+<p>&nbsp;</p>
+<p>Directional buy always uses the <b>next-nearest</b> weekly expiry. Pass that date as <code>expiry</code>, and send wings from <b>that</b> contract. Nifty weekly expiry is Tuesday (holiday → previous trading day).</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Trade date</th>
+<th>Day</th>
+<th>Nearest</th>
+<th>Pass expiry</th>
+<th>Contract</th>
+</tr>
+<tr>
+<td>2026-12-21</td>
+<td>Mon</td>
+<td>2026-12-22</td>
+<td>2026-12-29</td>
+<td>29 Dec</td>
+</tr>
+<tr>
+<td>2026-12-22</td>
+<td>Tue expiry</td>
+<td>2026-12-22</td>
+<td>2026-12-29</td>
+<td>29 Dec</td>
+</tr>
+<tr>
+<td>2026-12-23</td>
+<td>Wed</td>
+<td>2026-12-29</td>
+<td>2027-01-05</td>
+<td>5 Jan</td>
+</tr>
+<tr>
+<td>2026-08-12</td>
+<td>Wed</td>
+<td>2026-08-18</td>
+<td>2026-08-25</td>
+<td>25 Aug</td>
+</tr>
+<tr>
+<td>2026-08-19</td>
+<td>Wed</td>
+<td>2026-08-25</td>
+<td>2026-09-01</td>
+<td>1 Sep</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>On <b>Tuesday 22 Dec 2026</b>, 22 Dec is itself expiry. Skip that series and use <b>29 Dec 2026</b>.</p>
+<p>&nbsp;</p>
 <h3>Wing wire format (raw options — no client greeks)</h3>
 <p>&nbsp;</p>
-<p>Entry / feed wings must look like the raw option tape (price + OI + volume). <b>Do not pass IV/delta/vega/gamma</b> — the API strips any client greeks and fills them from:</p>
+<p>Entry / feed wings need price only. <b>Do not pass IV/delta/vega/gamma</b> — the API strips any client greeks and fills them from:</p>
 <p>&nbsp;</p>
 <li><b><code>historical</code>:</b> <code>NIFTY_OPTION_PROCESSED_*</code> at that minute (fallback: Black–Scholes compute)</li>
 <li><b><code>live_hybrid</code>:</b> Black–Scholes compute on the fly from <code>spot_close</code> + <code>option_close</code></li>
 <p>&nbsp;</p>
-<p>Required per wing: <code>side</code>, <code>wing_k</code>, <code>strike</code> (or <code>StrikePrice</code>), <code>option_close</code> (or <code>Close</code>), <code>oi</code> / <code>OpenInterest</code>, <code>volume</code> / <code>Volume</code>.</p>
+<p>Required per wing: <code>side</code>, <code>wing_k</code>, <code>strike</code> (or <code>StrikePrice</code>), <code>option_close</code> (or <code>Close</code>).</p>
+<p><code>oi</code> / <code>volume</code> are <b>not required</b> and are unused by the directional-buy model.</p>
 <p>Canonical full entry body: <code>_postman_real_enter.json</code> (CE+PE <code>wing_k</code> 0..10 = <b>22 wings</b>).</p>
 <p>&nbsp;</p>
-<h3>Cron jobs (APScheduler — all default OFF)</h3>
+<h3>Failed entry returns <code>no_entry</code>, not <code>hold</code></h3>
 <p>&nbsp;</p>
-<p>Timezone <b>Asia/Kolkata</b>. No HTTP trigger for the cron itself (manual: <code>POST /train/weekly</code>, <code>POST /data/parquet/compact</code>, …). Status: <code>GET /data/source</code> → <code>eod_data</code> / <code>weekly_train</code>.</p>
+<p>If <code>/decide</code> tries to enter and no trade opens, <code>result.action</code> is <b><code>no_entry</code></b>. <code>hold</code> is only for an open trade that has not hit TP / rev / 15m yet.</p>
+<p>&nbsp;</p>
+<p>Example: entry attempt at <code>2026-08-12 14:00</code> with the 22-wing body in <b>D8</b> returns:</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;action&quot;: &quot;no_entry&quot;,
+  &quot;reason&quot;: &quot;andgate_not_met&quot;,
+  &quot;n_candidates&quot;: 22,
+  &quot;n_exact_atm_wings&quot;: 22,
+  &quot;n_wings_in&quot;: 22,
+  &quot;entries_today&quot;: 0,
+  &quot;entries_remaining&quot;: 2,
+  &quot;max_entries_per_day&quot;: 2,
+  &quot;week&quot;: &quot;2026-08-10&quot;
+}</pre>
+<p>&nbsp;</p>
+<p>Other <code>no_entry</code> reasons: <code>outside_entry_window</code>, <code>max_entries_reached</code>, <code>in_cooldown_period</code>, <code>already_in_trade</code>.</p>
+<p>&nbsp;</p>
+<h3>Cron jobs (APScheduler)</h3>
+<p>&nbsp;</p>
+<p>Timezone <b>Asia/Kolkata</b>. Runs under <code>python app.py</code> and gunicorn (one process holds <code>scheduler.lock</code>). No HTTP trigger for the cron itself (manual: <code>python daily_data_jobs.py --step eod</code>, <code>POST /train/weekly</code>, …). Status: <code>GET /data/daily/status</code>, <code>GET /data/source</code> → <code>scheduler</code>.</p>
 <p>&nbsp;</p>
 <table>
 <tr>
 <th>Job</th>
-<th>Flag(s) in config.py</th>
-<th>Default schedule</th>
+<th>Flag in config.py</th>
+<th>Schedule</th>
 <th>Does</th>
 </tr>
 <tr>
-<td>eod_data_refresh</td>
-<td>EOD_PROCESSED_ENABLED and/or EOD_TARGET_ENABLED</td>
-<td>Mon–Fri 18:30</td>
-<td>Append new raw option minutes into NIFTY_OPTION_PROCESSED_{year}; append latest day into target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400 (for wing_winrate_*). Idempotent / skip if already present.</td>
+<td>daily_eod</td>
+<td>EOD_PROCESSED_ENABLED / EOD_TARGET_ENABLED</td>
+<td>Mon–Fri 18:00</td>
+<td>Append new raw option minutes into NIFTY_OPTION_PROCESSED_{year}; label missing days into target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400</td>
 </tr>
 <tr>
 <td>weekly_train</td>
 <td>WEEKLY_TRAIN_ENABLED</td>
-<td>Sun 18:00</td>
-<td>Compact live parquet → materialize hybrid overlay → execute patched pipeline_buy_next_nearest_target_combine_rolling_aug24_nov2026.ipynb.</td>
+<td>Sun 18:30</td>
+<td>Append missing PROCESSED / target / combine through Friday → train next Monday&#x27;s OOT week into MODEL_DIR (weekly_train_job.py).</td>
 </tr>
 </table>
 <p>&nbsp;</p>
-<p><b>External (not this API):</b> promoting live day parquet into canonical raw spot/options.</p>
+<p><code>daily_eod</code> skips (log only) on NSE holidays/weekends and is not re-run once it succeeded for the date. Logs: <code>data/api_logs/v1/nifty/directional_buy/daily_data/</code>.</p>
+<p>&nbsp;</p>
+<p>The 17:00/17:15/17:30 fetch + promote run in the data-fetch API (<code>niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py</code>, port 8103), not here.</p>
 <p>&nbsp;</p>
 <p>See <code>README.md</code> → <b>Cron jobs</b> for full detail.</p>
 <p>&nbsp;</p>
@@ -144,7 +243,7 @@ python app.py                 # local http://127.0.0.1:8088
   &quot;spot_low&quot;: 24096.3,
   &quot;vix_close&quot;: 11.49,
   &quot;update_session&quot;: true,
-  &quot;wings&quot;: [ &quot;/* CE/PE wing_k 0..10 with oi+volume — see _postman_feed_minute.json */&quot; ]
+  &quot;wings&quot;: [ &quot;/* CE/PE wing_k 0..10: side, wing_k, strike, option_close — see _postman_feed_minute.json */&quot; ]
 }</pre>
 <p>&nbsp;</p>
 <h3>Output example (live)</h3>
@@ -256,177 +355,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 255.6,
-      &quot;oi&quot;: 1181830.0,
-      &quot;volume&quot;: 21905.0
+      &quot;option_close&quot;: 255.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 225.6,
-      &quot;oi&quot;: 211120.0,
-      &quot;volume&quot;: 8645.0
+      &quot;option_close&quot;: 225.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 198.0,
-      &quot;oi&quot;: 1619345.0,
-      &quot;volume&quot;: 32175.0
+      &quot;option_close&quot;: 198.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 173.8,
-      &quot;oi&quot;: 290355.0,
-      &quot;volume&quot;: 11570.0
+      &quot;option_close&quot;: 173.8
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 151.65,
-      &quot;oi&quot;: 6852625.0,
-      &quot;volume&quot;: 67600.0
+      &quot;option_close&quot;: 151.65
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 130.05,
-      &quot;oi&quot;: 442780.0,
-      &quot;volume&quot;: 11765.0
+      &quot;option_close&quot;: 130.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 111.7,
-      &quot;oi&quot;: 2908685.0,
-      &quot;volume&quot;: 17420.0
+      &quot;option_close&quot;: 111.7
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 94.95,
-      &quot;oi&quot;: 724165.0,
-      &quot;volume&quot;: 8385.0
+      &quot;option_close&quot;: 94.95
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 80.15,
-      &quot;oi&quot;: 1978535.0,
-      &quot;volume&quot;: 22880.0
+      &quot;option_close&quot;: 80.15
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 67.25,
-      &quot;oi&quot;: 342160.0,
-      &quot;volume&quot;: 12220.0
+      &quot;option_close&quot;: 67.25
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 56.15,
-      &quot;oi&quot;: 2845375.0,
-      &quot;volume&quot;: 30615.0
+      &quot;option_close&quot;: 56.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 165.3,
-      &quot;oi&quot;: 2160275.0,
-      &quot;volume&quot;: 38350.0
+      &quot;option_close&quot;: 165.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 146.15,
-      &quot;oi&quot;: 311675.0,
-      &quot;volume&quot;: 5200.0
+      &quot;option_close&quot;: 146.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 128.35,
-      &quot;oi&quot;: 2729155.0,
-      &quot;volume&quot;: 35490.0
+      &quot;option_close&quot;: 128.35
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 112.0,
-      &quot;oi&quot;: 265070.0,
-      &quot;volume&quot;: 4095.0
+      &quot;option_close&quot;: 112.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 98.5,
-      &quot;oi&quot;: 2345200.0,
-      &quot;volume&quot;: 30680.0
+      &quot;option_close&quot;: 98.5
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 86.1,
-      &quot;oi&quot;: 230230.0,
-      &quot;volume&quot;: 5915.0
+      &quot;option_close&quot;: 86.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 74.1,
-      &quot;oi&quot;: 8965125.0,
-      &quot;volume&quot;: 53040.0
+      &quot;option_close&quot;: 74.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 65.05,
-      &quot;oi&quot;: 233415.0,
-      &quot;volume&quot;: 4810.0
+      &quot;option_close&quot;: 65.05
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 55.6,
-      &quot;oi&quot;: 878670.0,
-      &quot;volume&quot;: 10530.0
+      &quot;option_close&quot;: 55.6
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 47.85,
-      &quot;oi&quot;: 394355.0,
-      &quot;volume&quot;: 5395.0
+      &quot;option_close&quot;: 47.85
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 41.75,
-      &quot;oi&quot;: 2012595.0,
-      &quot;volume&quot;: 57200.0
+      &quot;option_close&quot;: 41.75
     }
   ]
 }</pre>
@@ -552,177 +607,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 243.85,
-      &quot;oi&quot;: 1573715.0,
-      &quot;volume&quot;: 7410.0
+      &quot;option_close&quot;: 243.85
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 215.2,
-      &quot;oi&quot;: 337155.0,
-      &quot;volume&quot;: 715.0
+      &quot;option_close&quot;: 215.2
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 189.3,
-      &quot;oi&quot;: 2049320.0,
-      &quot;volume&quot;: 19565.0
+      &quot;option_close&quot;: 189.3
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 164.8,
-      &quot;oi&quot;: 309465.0,
-      &quot;volume&quot;: 1300.0
+      &quot;option_close&quot;: 164.8
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 142.4,
-      &quot;oi&quot;: 7174700.0,
-      &quot;volume&quot;: 23270.0
+      &quot;option_close&quot;: 142.4
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 122.05,
-      &quot;oi&quot;: 489515.0,
-      &quot;volume&quot;: 715.0
+      &quot;option_close&quot;: 122.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 103.9,
-      &quot;oi&quot;: 2978105.0,
-      &quot;volume&quot;: 3770.0
+      &quot;option_close&quot;: 103.9
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 88.3,
-      &quot;oi&quot;: 786110.0,
-      &quot;volume&quot;: 65.0
+      &quot;option_close&quot;: 88.3
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 74.05,
-      &quot;oi&quot;: 2165215.0,
-      &quot;volume&quot;: 3185.0
+      &quot;option_close&quot;: 74.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 61.65,
-      &quot;oi&quot;: 367835.0,
-      &quot;volume&quot;: 20995.0
+      &quot;option_close&quot;: 61.65
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 51.55,
-      &quot;oi&quot;: 3142165.0,
-      &quot;volume&quot;: 2340.0
+      &quot;option_close&quot;: 51.55
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 164.3,
-      &quot;oi&quot;: 2409680.0,
-      &quot;volume&quot;: 8320.0
+      &quot;option_close&quot;: 164.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 144.3,
-      &quot;oi&quot;: 311350.0,
-      &quot;volume&quot;: 1950.0
+      &quot;option_close&quot;: 144.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 126.0,
-      &quot;oi&quot;: 2814695.0,
-      &quot;volume&quot;: 7540.0
+      &quot;option_close&quot;: 126.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 110.25,
-      &quot;oi&quot;: 269360.0,
-      &quot;volume&quot;: 520.0
+      &quot;option_close&quot;: 110.25
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 96.6,
-      &quot;oi&quot;: 2436200.0,
-      &quot;volume&quot;: 6045.0
+      &quot;option_close&quot;: 96.6
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 82.65,
-      &quot;oi&quot;: 261495.0,
-      &quot;volume&quot;: 1235.0
+      &quot;option_close&quot;: 82.65
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 71.8,
-      &quot;oi&quot;: 8679320.0,
-      &quot;volume&quot;: 9620.0
+      &quot;option_close&quot;: 71.8
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 62.7,
-      &quot;oi&quot;: 248170.0,
-      &quot;volume&quot;: 2795.0
+      &quot;option_close&quot;: 62.7
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 53.8,
-      &quot;oi&quot;: 912600.0,
-      &quot;volume&quot;: 3315.0
+      &quot;option_close&quot;: 53.8
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 46.35,
-      &quot;oi&quot;: 433680.0,
-      &quot;volume&quot;: 3445.0
+      &quot;option_close&quot;: 46.35
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 39.85,
-      &quot;oi&quot;: 2308280.0,
-      &quot;volume&quot;: 4810.0
+      &quot;option_close&quot;: 39.85
     }
   ]
 }</pre>
@@ -848,177 +859,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 255.6,
-      &quot;oi&quot;: 1181830.0,
-      &quot;volume&quot;: 21905.0
+      &quot;option_close&quot;: 255.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 225.6,
-      &quot;oi&quot;: 211120.0,
-      &quot;volume&quot;: 8645.0
+      &quot;option_close&quot;: 225.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 198.0,
-      &quot;oi&quot;: 1619345.0,
-      &quot;volume&quot;: 32175.0
+      &quot;option_close&quot;: 198.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 173.8,
-      &quot;oi&quot;: 290355.0,
-      &quot;volume&quot;: 11570.0
+      &quot;option_close&quot;: 173.8
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 151.65,
-      &quot;oi&quot;: 6852625.0,
-      &quot;volume&quot;: 67600.0
+      &quot;option_close&quot;: 151.65
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 130.05,
-      &quot;oi&quot;: 442780.0,
-      &quot;volume&quot;: 11765.0
+      &quot;option_close&quot;: 130.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 111.7,
-      &quot;oi&quot;: 2908685.0,
-      &quot;volume&quot;: 17420.0
+      &quot;option_close&quot;: 111.7
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 94.95,
-      &quot;oi&quot;: 724165.0,
-      &quot;volume&quot;: 8385.0
+      &quot;option_close&quot;: 94.95
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 80.15,
-      &quot;oi&quot;: 1978535.0,
-      &quot;volume&quot;: 22880.0
+      &quot;option_close&quot;: 80.15
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 67.25,
-      &quot;oi&quot;: 342160.0,
-      &quot;volume&quot;: 12220.0
+      &quot;option_close&quot;: 67.25
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 56.15,
-      &quot;oi&quot;: 2845375.0,
-      &quot;volume&quot;: 30615.0
+      &quot;option_close&quot;: 56.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 165.3,
-      &quot;oi&quot;: 2160275.0,
-      &quot;volume&quot;: 38350.0
+      &quot;option_close&quot;: 165.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 146.15,
-      &quot;oi&quot;: 311675.0,
-      &quot;volume&quot;: 5200.0
+      &quot;option_close&quot;: 146.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 128.35,
-      &quot;oi&quot;: 2729155.0,
-      &quot;volume&quot;: 35490.0
+      &quot;option_close&quot;: 128.35
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 112.0,
-      &quot;oi&quot;: 265070.0,
-      &quot;volume&quot;: 4095.0
+      &quot;option_close&quot;: 112.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 98.5,
-      &quot;oi&quot;: 2345200.0,
-      &quot;volume&quot;: 30680.0
+      &quot;option_close&quot;: 98.5
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 86.1,
-      &quot;oi&quot;: 230230.0,
-      &quot;volume&quot;: 5915.0
+      &quot;option_close&quot;: 86.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 74.1,
-      &quot;oi&quot;: 8965125.0,
-      &quot;volume&quot;: 53040.0
+      &quot;option_close&quot;: 74.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 65.05,
-      &quot;oi&quot;: 233415.0,
-      &quot;volume&quot;: 4810.0
+      &quot;option_close&quot;: 65.05
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 55.6,
-      &quot;oi&quot;: 878670.0,
-      &quot;volume&quot;: 10530.0
+      &quot;option_close&quot;: 55.6
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 47.85,
-      &quot;oi&quot;: 394355.0,
-      &quot;volume&quot;: 5395.0
+      &quot;option_close&quot;: 47.85
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 41.75,
-      &quot;oi&quot;: 2012595.0,
-      &quot;volume&quot;: 57200.0
+      &quot;option_close&quot;: 41.75
     }
   ]
 }</pre>
@@ -1107,177 +1074,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 225.0,
-      &quot;oi&quot;: 255190.0,
-      &quot;volume&quot;: 5265.0
+      &quot;option_close&quot;: 225.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 196.6,
-      &quot;oi&quot;: 128895.0,
-      &quot;volume&quot;: 1885.0
+      &quot;option_close&quot;: 196.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 170.5,
-      &quot;oi&quot;: 697775.0,
-      &quot;volume&quot;: 3250.0
+      &quot;option_close&quot;: 170.5
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 147.0,
-      &quot;oi&quot;: 169455.0,
-      &quot;volume&quot;: 845.0
+      &quot;option_close&quot;: 147.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 125.5,
-      &quot;oi&quot;: 812565.0,
-      &quot;volume&quot;: 1365.0
+      &quot;option_close&quot;: 125.5
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 107.0,
-      &quot;oi&quot;: 125060.0,
-      &quot;volume&quot;: 520.0
+      &quot;option_close&quot;: 107.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 89.9,
-      &quot;oi&quot;: 677755.0,
-      &quot;volume&quot;: 4875.0
+      &quot;option_close&quot;: 89.9
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 75.35,
-      &quot;oi&quot;: 119925.0,
-      &quot;volume&quot;: 130.0
+      &quot;option_close&quot;: 75.35
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 62.7,
-      &quot;oi&quot;: 988195.0,
-      &quot;volume&quot;: 7215.0
+      &quot;option_close&quot;: 62.7
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 52.1,
-      &quot;oi&quot;: 124475.0,
-      &quot;volume&quot;: 130.0
+      &quot;option_close&quot;: 52.1
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 42.7,
-      &quot;oi&quot;: 598000.0,
-      &quot;volume&quot;: 1560.0
+      &quot;option_close&quot;: 42.7
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 147.1,
-      &quot;oi&quot;: 417885.0,
-      &quot;volume&quot;: 6045.0
+      &quot;option_close&quot;: 147.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 127.2,
-      &quot;oi&quot;: 108225.0,
-      &quot;volume&quot;: 3575.0
+      &quot;option_close&quot;: 127.2
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 109.9,
-      &quot;oi&quot;: 941720.0,
-      &quot;volume&quot;: 15795.0
+      &quot;option_close&quot;: 109.9
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 94.45,
-      &quot;oi&quot;: 131430.0,
-      &quot;volume&quot;: 585.0
+      &quot;option_close&quot;: 94.45
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 80.9,
-      &quot;oi&quot;: 439270.0,
-      &quot;volume&quot;: 1365.0
+      &quot;option_close&quot;: 80.9
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 68.75,
-      &quot;oi&quot;: 88400.0,
-      &quot;volume&quot;: 65.0
+      &quot;option_close&quot;: 68.75
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 59.2,
-      &quot;oi&quot;: 499330.0,
-      &quot;volume&quot;: 4745.0
+      &quot;option_close&quot;: 59.2
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23750.0,
-      &quot;option_close&quot;: 50.45,
-      &quot;oi&quot;: 44200.0,
-      &quot;volume&quot;: 130.0
+      &quot;option_close&quot;: 50.45
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23700.0,
-      &quot;option_close&quot;: 42.85,
-      &quot;oi&quot;: 489125.0,
-      &quot;volume&quot;: 2015.0
+      &quot;option_close&quot;: 42.85
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23650.0,
-      &quot;option_close&quot;: 35.9,
-      &quot;oi&quot;: 78780.0,
-      &quot;volume&quot;: 65.0
+      &quot;option_close&quot;: 35.9
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23600.0,
-      &quot;option_close&quot;: 31.4,
-      &quot;oi&quot;: 709215.0,
-      &quot;volume&quot;: 2015.0
+      &quot;option_close&quot;: 31.4
     }
   ]
 }</pre>
@@ -1463,177 +1386,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 243.85,
-      &quot;oi&quot;: 1573715.0,
-      &quot;volume&quot;: 7410.0
+      &quot;option_close&quot;: 243.85
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 215.2,
-      &quot;oi&quot;: 337155.0,
-      &quot;volume&quot;: 715.0
+      &quot;option_close&quot;: 215.2
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 189.3,
-      &quot;oi&quot;: 2049320.0,
-      &quot;volume&quot;: 19565.0
+      &quot;option_close&quot;: 189.3
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 164.8,
-      &quot;oi&quot;: 309465.0,
-      &quot;volume&quot;: 1300.0
+      &quot;option_close&quot;: 164.8
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 142.4,
-      &quot;oi&quot;: 7174700.0,
-      &quot;volume&quot;: 23270.0
+      &quot;option_close&quot;: 142.4
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 122.05,
-      &quot;oi&quot;: 489515.0,
-      &quot;volume&quot;: 715.0
+      &quot;option_close&quot;: 122.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 103.9,
-      &quot;oi&quot;: 2978105.0,
-      &quot;volume&quot;: 3770.0
+      &quot;option_close&quot;: 103.9
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 88.3,
-      &quot;oi&quot;: 786110.0,
-      &quot;volume&quot;: 65.0
+      &quot;option_close&quot;: 88.3
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 74.05,
-      &quot;oi&quot;: 2165215.0,
-      &quot;volume&quot;: 3185.0
+      &quot;option_close&quot;: 74.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 61.65,
-      &quot;oi&quot;: 367835.0,
-      &quot;volume&quot;: 20995.0
+      &quot;option_close&quot;: 61.65
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 51.55,
-      &quot;oi&quot;: 3142165.0,
-      &quot;volume&quot;: 2340.0
+      &quot;option_close&quot;: 51.55
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 164.3,
-      &quot;oi&quot;: 2409680.0,
-      &quot;volume&quot;: 8320.0
+      &quot;option_close&quot;: 164.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 144.3,
-      &quot;oi&quot;: 311350.0,
-      &quot;volume&quot;: 1950.0
+      &quot;option_close&quot;: 144.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 126.0,
-      &quot;oi&quot;: 2814695.0,
-      &quot;volume&quot;: 7540.0
+      &quot;option_close&quot;: 126.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 110.25,
-      &quot;oi&quot;: 269360.0,
-      &quot;volume&quot;: 520.0
+      &quot;option_close&quot;: 110.25
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 96.6,
-      &quot;oi&quot;: 2436200.0,
-      &quot;volume&quot;: 6045.0
+      &quot;option_close&quot;: 96.6
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 82.65,
-      &quot;oi&quot;: 261495.0,
-      &quot;volume&quot;: 1235.0
+      &quot;option_close&quot;: 82.65
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 71.8,
-      &quot;oi&quot;: 8679320.0,
-      &quot;volume&quot;: 9620.0
+      &quot;option_close&quot;: 71.8
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 62.7,
-      &quot;oi&quot;: 248170.0,
-      &quot;volume&quot;: 2795.0
+      &quot;option_close&quot;: 62.7
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 53.8,
-      &quot;oi&quot;: 912600.0,
-      &quot;volume&quot;: 3315.0
+      &quot;option_close&quot;: 53.8
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 46.35,
-      &quot;oi&quot;: 433680.0,
-      &quot;volume&quot;: 3445.0
+      &quot;option_close&quot;: 46.35
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 39.85,
-      &quot;oi&quot;: 2308280.0,
-      &quot;volume&quot;: 4810.0
+      &quot;option_close&quot;: 39.85
     }
   ]
 }</pre>
@@ -1697,177 +1576,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 225.0,
-      &quot;oi&quot;: 255190.0,
-      &quot;volume&quot;: 5265.0
+      &quot;option_close&quot;: 225.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 196.6,
-      &quot;oi&quot;: 128895.0,
-      &quot;volume&quot;: 1885.0
+      &quot;option_close&quot;: 196.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 170.5,
-      &quot;oi&quot;: 697775.0,
-      &quot;volume&quot;: 3250.0
+      &quot;option_close&quot;: 170.5
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 147.0,
-      &quot;oi&quot;: 169455.0,
-      &quot;volume&quot;: 845.0
+      &quot;option_close&quot;: 147.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 125.5,
-      &quot;oi&quot;: 812565.0,
-      &quot;volume&quot;: 1365.0
+      &quot;option_close&quot;: 125.5
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 107.0,
-      &quot;oi&quot;: 125060.0,
-      &quot;volume&quot;: 520.0
+      &quot;option_close&quot;: 107.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 89.9,
-      &quot;oi&quot;: 677755.0,
-      &quot;volume&quot;: 4875.0
+      &quot;option_close&quot;: 89.9
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 75.35,
-      &quot;oi&quot;: 119925.0,
-      &quot;volume&quot;: 130.0
+      &quot;option_close&quot;: 75.35
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 62.7,
-      &quot;oi&quot;: 988195.0,
-      &quot;volume&quot;: 7215.0
+      &quot;option_close&quot;: 62.7
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 52.1,
-      &quot;oi&quot;: 124475.0,
-      &quot;volume&quot;: 130.0
+      &quot;option_close&quot;: 52.1
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 42.7,
-      &quot;oi&quot;: 598000.0,
-      &quot;volume&quot;: 1560.0
+      &quot;option_close&quot;: 42.7
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 147.1,
-      &quot;oi&quot;: 417885.0,
-      &quot;volume&quot;: 6045.0
+      &quot;option_close&quot;: 147.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 127.2,
-      &quot;oi&quot;: 108225.0,
-      &quot;volume&quot;: 3575.0
+      &quot;option_close&quot;: 127.2
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 109.9,
-      &quot;oi&quot;: 941720.0,
-      &quot;volume&quot;: 15795.0
+      &quot;option_close&quot;: 109.9
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 94.45,
-      &quot;oi&quot;: 131430.0,
-      &quot;volume&quot;: 585.0
+      &quot;option_close&quot;: 94.45
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 80.9,
-      &quot;oi&quot;: 439270.0,
-      &quot;volume&quot;: 1365.0
+      &quot;option_close&quot;: 80.9
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 68.75,
-      &quot;oi&quot;: 88400.0,
-      &quot;volume&quot;: 65.0
+      &quot;option_close&quot;: 68.75
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 59.2,
-      &quot;oi&quot;: 499330.0,
-      &quot;volume&quot;: 4745.0
+      &quot;option_close&quot;: 59.2
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23750.0,
-      &quot;option_close&quot;: 50.45,
-      &quot;oi&quot;: 44200.0,
-      &quot;volume&quot;: 130.0
+      &quot;option_close&quot;: 50.45
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23700.0,
-      &quot;option_close&quot;: 42.85,
-      &quot;oi&quot;: 489125.0,
-      &quot;volume&quot;: 2015.0
+      &quot;option_close&quot;: 42.85
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23650.0,
-      &quot;option_close&quot;: 35.9,
-      &quot;oi&quot;: 78780.0,
-      &quot;volume&quot;: 65.0
+      &quot;option_close&quot;: 35.9
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23600.0,
-      &quot;option_close&quot;: 31.4,
-      &quot;oi&quot;: 709215.0,
-      &quot;volume&quot;: 2015.0
+      &quot;option_close&quot;: 31.4
     }
   ]
 }</pre>
@@ -1950,177 +1785,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 255.6,
-      &quot;oi&quot;: 1181830.0,
-      &quot;volume&quot;: 21905.0
+      &quot;option_close&quot;: 255.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 225.6,
-      &quot;oi&quot;: 211120.0,
-      &quot;volume&quot;: 8645.0
+      &quot;option_close&quot;: 225.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 198.0,
-      &quot;oi&quot;: 1619345.0,
-      &quot;volume&quot;: 32175.0
+      &quot;option_close&quot;: 198.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 173.8,
-      &quot;oi&quot;: 290355.0,
-      &quot;volume&quot;: 11570.0
+      &quot;option_close&quot;: 173.8
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 151.65,
-      &quot;oi&quot;: 6852625.0,
-      &quot;volume&quot;: 67600.0
+      &quot;option_close&quot;: 151.65
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 130.05,
-      &quot;oi&quot;: 442780.0,
-      &quot;volume&quot;: 11765.0
+      &quot;option_close&quot;: 130.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 111.7,
-      &quot;oi&quot;: 2908685.0,
-      &quot;volume&quot;: 17420.0
+      &quot;option_close&quot;: 111.7
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 94.95,
-      &quot;oi&quot;: 724165.0,
-      &quot;volume&quot;: 8385.0
+      &quot;option_close&quot;: 94.95
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 80.15,
-      &quot;oi&quot;: 1978535.0,
-      &quot;volume&quot;: 22880.0
+      &quot;option_close&quot;: 80.15
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 67.25,
-      &quot;oi&quot;: 342160.0,
-      &quot;volume&quot;: 12220.0
+      &quot;option_close&quot;: 67.25
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 56.15,
-      &quot;oi&quot;: 2845375.0,
-      &quot;volume&quot;: 30615.0
+      &quot;option_close&quot;: 56.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 165.3,
-      &quot;oi&quot;: 2160275.0,
-      &quot;volume&quot;: 38350.0
+      &quot;option_close&quot;: 165.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 146.15,
-      &quot;oi&quot;: 311675.0,
-      &quot;volume&quot;: 5200.0
+      &quot;option_close&quot;: 146.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 128.35,
-      &quot;oi&quot;: 2729155.0,
-      &quot;volume&quot;: 35490.0
+      &quot;option_close&quot;: 128.35
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 112.0,
-      &quot;oi&quot;: 265070.0,
-      &quot;volume&quot;: 4095.0
+      &quot;option_close&quot;: 112.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 98.5,
-      &quot;oi&quot;: 2345200.0,
-      &quot;volume&quot;: 30680.0
+      &quot;option_close&quot;: 98.5
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 86.1,
-      &quot;oi&quot;: 230230.0,
-      &quot;volume&quot;: 5915.0
+      &quot;option_close&quot;: 86.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 74.1,
-      &quot;oi&quot;: 8965125.0,
-      &quot;volume&quot;: 53040.0
+      &quot;option_close&quot;: 74.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 65.05,
-      &quot;oi&quot;: 233415.0,
-      &quot;volume&quot;: 4810.0
+      &quot;option_close&quot;: 65.05
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 55.6,
-      &quot;oi&quot;: 878670.0,
-      &quot;volume&quot;: 10530.0
+      &quot;option_close&quot;: 55.6
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 47.85,
-      &quot;oi&quot;: 394355.0,
-      &quot;volume&quot;: 5395.0
+      &quot;option_close&quot;: 47.85
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 41.75,
-      &quot;oi&quot;: 2012595.0,
-      &quot;volume&quot;: 57200.0
+      &quot;option_close&quot;: 41.75
     }
   ]
 }</pre>
@@ -2149,9 +1940,7 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 74.1,
-      &quot;oi&quot;: 1,
-      &quot;volume&quot;: 1
+      &quot;option_close&quot;: 74.1
     }
   ]
 }</pre>
@@ -2165,7 +1954,7 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
 <p>&nbsp;</p>
 <p>Fixture: <code>_postman_edge_missing_wings.json</code>.</p>
 <p>&nbsp;</p>
-<h3>D5 - full 22 wings but missing <code>oi</code> / <code>volume</code></h3>
+<h3>D5 - full 22 wings with <code>oi</code> / <code>volume</code> omitted</h3>
 <p>&nbsp;</p>
 <p>Requires A0.</p>
 <p>&nbsp;</p>
@@ -2318,14 +2107,17 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
   ]
 }</pre>
 <p>&nbsp;</p>
-<p><b>Output</b> (live run)</p>
+<p><b>Output</b> (local run after oi/volume became optional)</p>
 <p>&nbsp;</p>
 <pre>{
-  &quot;http_status&quot;: 400,
-  &quot;error&quot;: &quot;\&quot;wings[0] missing &#x27;oi&#x27; (aliases: OI, OpenInterest)\&quot;&quot;
+  &quot;ok&quot;: true,
+  &quot;result&quot;: {
+    &quot;action&quot;: &quot;no_entry&quot;,
+    &quot;reason&quot;: &quot;andgate_not_met&quot;
+  }
 }</pre>
 <p>&nbsp;</p>
-<p>Fixture: <code>_postman_edge_missing_oi_volume.json</code>.</p>
+<p>Fixture: <code>_postman_edge_missing_oi_volume.json</code>. Missing <code>oi</code> / <code>volume</code> is accepted.</p>
 <p>&nbsp;</p>
 <h3>D6 - exit without <code>entry_details</code></h3>
 <p>&nbsp;</p>
@@ -2402,177 +2194,133 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 255.6,
-      &quot;oi&quot;: 1181830.0,
-      &quot;volume&quot;: 21905.0
+      &quot;option_close&quot;: 255.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24350.0,
-      &quot;option_close&quot;: 225.6,
-      &quot;oi&quot;: 211120.0,
-      &quot;volume&quot;: 8645.0
+      &quot;option_close&quot;: 225.6
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24400.0,
-      &quot;option_close&quot;: 198.0,
-      &quot;oi&quot;: 1619345.0,
-      &quot;volume&quot;: 32175.0
+      &quot;option_close&quot;: 198.0
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24450.0,
-      &quot;option_close&quot;: 173.8,
-      &quot;oi&quot;: 290355.0,
-      &quot;volume&quot;: 11570.0
+      &quot;option_close&quot;: 173.8
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24500.0,
-      &quot;option_close&quot;: 151.65,
-      &quot;oi&quot;: 6852625.0,
-      &quot;volume&quot;: 67600.0
+      &quot;option_close&quot;: 151.65
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24550.0,
-      &quot;option_close&quot;: 130.05,
-      &quot;oi&quot;: 442780.0,
-      &quot;volume&quot;: 11765.0
+      &quot;option_close&quot;: 130.05
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24600.0,
-      &quot;option_close&quot;: 111.7,
-      &quot;oi&quot;: 2908685.0,
-      &quot;volume&quot;: 17420.0
+      &quot;option_close&quot;: 111.7
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 24650.0,
-      &quot;option_close&quot;: 94.95,
-      &quot;oi&quot;: 724165.0,
-      &quot;volume&quot;: 8385.0
+      &quot;option_close&quot;: 94.95
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 24700.0,
-      &quot;option_close&quot;: 80.15,
-      &quot;oi&quot;: 1978535.0,
-      &quot;volume&quot;: 22880.0
+      &quot;option_close&quot;: 80.15
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 24750.0,
-      &quot;option_close&quot;: 67.25,
-      &quot;oi&quot;: 342160.0,
-      &quot;volume&quot;: 12220.0
+      &quot;option_close&quot;: 67.25
     },
     {
       &quot;side&quot;: &quot;CE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 24800.0,
-      &quot;option_close&quot;: 56.15,
-      &quot;oi&quot;: 2845375.0,
-      &quot;volume&quot;: 30615.0
+      &quot;option_close&quot;: 56.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 0,
       &quot;strike&quot;: 24300.0,
-      &quot;option_close&quot;: 165.3,
-      &quot;oi&quot;: 2160275.0,
-      &quot;volume&quot;: 38350.0
+      &quot;option_close&quot;: 165.3
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 1,
       &quot;strike&quot;: 24250.0,
-      &quot;option_close&quot;: 146.15,
-      &quot;oi&quot;: 311675.0,
-      &quot;volume&quot;: 5200.0
+      &quot;option_close&quot;: 146.15
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 2,
       &quot;strike&quot;: 24200.0,
-      &quot;option_close&quot;: 128.35,
-      &quot;oi&quot;: 2729155.0,
-      &quot;volume&quot;: 35490.0
+      &quot;option_close&quot;: 128.35
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 3,
       &quot;strike&quot;: 24150.0,
-      &quot;option_close&quot;: 112.0,
-      &quot;oi&quot;: 265070.0,
-      &quot;volume&quot;: 4095.0
+      &quot;option_close&quot;: 112.0
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 4,
       &quot;strike&quot;: 24100.0,
-      &quot;option_close&quot;: 98.5,
-      &quot;oi&quot;: 2345200.0,
-      &quot;volume&quot;: 30680.0
+      &quot;option_close&quot;: 98.5
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 5,
       &quot;strike&quot;: 24050.0,
-      &quot;option_close&quot;: 86.1,
-      &quot;oi&quot;: 230230.0,
-      &quot;volume&quot;: 5915.0
+      &quot;option_close&quot;: 86.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 6,
       &quot;strike&quot;: 24000.0,
-      &quot;option_close&quot;: 74.1,
-      &quot;oi&quot;: 8965125.0,
-      &quot;volume&quot;: 53040.0
+      &quot;option_close&quot;: 74.1
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 7,
       &quot;strike&quot;: 23950.0,
-      &quot;option_close&quot;: 65.05,
-      &quot;oi&quot;: 233415.0,
-      &quot;volume&quot;: 4810.0
+      &quot;option_close&quot;: 65.05
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 8,
       &quot;strike&quot;: 23900.0,
-      &quot;option_close&quot;: 55.6,
-      &quot;oi&quot;: 878670.0,
-      &quot;volume&quot;: 10530.0
+      &quot;option_close&quot;: 55.6
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 9,
       &quot;strike&quot;: 23850.0,
-      &quot;option_close&quot;: 47.85,
-      &quot;oi&quot;: 394355.0,
-      &quot;volume&quot;: 5395.0
+      &quot;option_close&quot;: 47.85
     },
     {
       &quot;side&quot;: &quot;PE&quot;,
       &quot;wing_k&quot;: 10,
       &quot;strike&quot;: 23800.0,
-      &quot;option_close&quot;: 41.75,
-      &quot;oi&quot;: 2012595.0,
-      &quot;volume&quot;: 57200.0
+      &quot;option_close&quot;: 41.75
     }
   ]
 }</pre>
@@ -2584,7 +2332,6 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
   &quot;http_ok&quot;: true,
   &quot;datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
   &quot;mode&quot;: &quot;entry&quot;,
-  &quot;feature_source&quot;: &quot;joined_cache&quot;,
   &quot;entries_today&quot;: 0,
   &quot;entries_remaining&quot;: 2,
   &quot;max_entries_per_day&quot;: 2,
@@ -2593,7 +2340,9 @@ GET /feed/minute?datetime=2026-08-19 10:05:00</pre>
     &quot;entries_remaining&quot;: 2,
     &quot;entries_today&quot;: 0,
     &quot;max_entries_per_day&quot;: 2,
-    &quot;n_candidates&quot;: 19,
+    &quot;n_candidates&quot;: 22,
+    &quot;n_exact_atm_wings&quot;: 22,
+    &quot;n_wings_in&quot;: 22,
     &quot;reason&quot;: &quot;andgate_not_met&quot;,
     &quot;week&quot;: &quot;2026-08-10&quot;
   }
