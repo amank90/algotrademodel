@@ -69,19 +69,18 @@ Example: entry attempt at `2026-08-12 14:00` with the 22-wing body in **D8** ret
 
 Other `no_entry` reasons: `outside_entry_window`, `max_entries_reached`, `in_cooldown_period`, `already_in_trade`.
 
-### Cron jobs (APScheduler — all ON)
+### Cron jobs (APScheduler)
 
-Timezone **Asia/Kolkata**. Runs under `python app.py` and gunicorn (one process holds `scheduler.lock`). No HTTP trigger for the cron itself (manual: `python daily_data_jobs.py --step …`, `POST /train/weekly`, …). Status: `GET /data/daily/status`, `GET /data/source` → `scheduler`.
+Timezone **Asia/Kolkata**. Runs under `python app.py` and gunicorn (one process holds `scheduler.lock`). No HTTP trigger for the cron itself (manual: `python daily_data_jobs.py --step eod`, `POST /train/weekly`, …). Status: `GET /data/daily/status`, `GET /data/source` → `scheduler`.
 
 | Job | Flag in `config.py` | Schedule | Does |
 |-----|---------------------|----------|------|
-| `daily_fetch_nifty` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:00** | Fetch today's NIFTY spot/futures/options → `data/algotrading/` |
-| `daily_fetch_vix` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:15** | Fetch today's India VIX → `data/algotrading/` |
-| `daily_promote` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:30** | Promote today's CSVs into raw options parquet / `NIFTY_SPOT.csv` / VIX |
 | `daily_eod` | `EOD_PROCESSED_ENABLED` / `EOD_TARGET_ENABLED` | Mon–Fri **18:00** | Append new raw option minutes into `NIFTY_OPTION_PROCESSED_{year}`; label missing days into `target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400` |
 | `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:30** | Append missing PROCESSED / target / combine through Friday → train next Monday's OOT week into `MODEL_DIR` (`weekly_train_job.py`). |
 
-Daily steps skip (log only) on NSE holidays/weekends and never re-run a step that already succeeded for the date. Logs: `data/api_logs/v1/nifty/directional_buy/daily_data/`.
+`daily_eod` skips (log only) on NSE holidays/weekends and is not re-run once it succeeded for the date. Logs: `data/api_logs/v1/nifty/directional_buy/daily_data/`.
+
+The 17:00/17:15/17:30 fetch + promote run in the data-fetch API (`niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py`, port 8103), not here.
 
 See `README.md` → **Cron jobs** for full detail.
 

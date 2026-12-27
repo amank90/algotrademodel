@@ -26,11 +26,6 @@ import pandas as pd
 from flask import Flask, jsonify, request
 
 from config import (
-    DAILY_DATA_DAY_OF_WEEK,
-    DAILY_DATA_PIPELINE_ENABLED,
-    DAILY_FETCH_NIFTY_TIME,
-    DAILY_FETCH_VIX_TIME,
-    DAILY_PROMOTE_TIME,
     EOD_DATA_DAY_OF_WEEK,
     EOD_DATA_HOUR,
     EOD_DATA_MINUTE,
@@ -1063,11 +1058,7 @@ def data_source_status():
                 "scheduler": "apscheduler_cron",
             },
             "daily_data": {
-                "enabled": DAILY_DATA_PIPELINE_ENABLED,
-                "day_of_week": DAILY_DATA_DAY_OF_WEEK,
-                "fetch_nifty": "%02d:%02d" % DAILY_FETCH_NIFTY_TIME,
-                "fetch_vix": "%02d:%02d" % DAILY_FETCH_VIX_TIME,
-                "promote": "%02d:%02d" % DAILY_PROMOTE_TIME,
+                "fetch_and_promote": "data-fetch API (niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py, port 8103)",
             },
             "scheduler": scheduler_status(),
         }
@@ -1199,10 +1190,9 @@ def _acquire_scheduler_lock() -> bool:
 
 def start_schedulers() -> None:
     """
-    Register all cron jobs (Asia/Kolkata):
-      mon-fri 17:00 fetch NIFTY, 17:15 fetch VIX, 17:30 promote, 18:00 PROCESSED + target
-      sun 18:30 weekly train
-    Daily steps no-op on NSE holidays (see daily_data_jobs.py).
+    Register cron jobs (Asia/Kolkata): mon-fri 18:00 PROCESSED + target, sun 18:30 weekly train.
+    The daily step no-ops on NSE holidays (see daily_data_jobs.py). Fetch + promote
+    run in the separate data-fetch API (niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py).
     """
     global _scheduler_note
     if _scheduler is None:
@@ -1218,16 +1208,6 @@ def start_schedulers() -> None:
     from daily_data_jobs import run_step
     from weekly_train_job import run_weekly_train
 
-    if DAILY_DATA_PIPELINE_ENABLED:
-        for step, (hh, mm), desc in (
-            ("fetch_nifty", DAILY_FETCH_NIFTY_TIME, "fetch NIFTY spot/futures/options for today"),
-            ("fetch_vix", DAILY_FETCH_VIX_TIME, "fetch India VIX for today"),
-            ("promote", DAILY_PROMOTE_TIME, "promote today's data/algotrading CSVs into raw files"),
-        ):
-            _add_cron(f"daily_{step}", partial(run_step, step), day_of_week=DAILY_DATA_DAY_OF_WEEK,
-                      hour=hh, minute=mm, desc=desc)
-    else:
-        print("Scheduler: daily fetch/promote disabled (DAILY_DATA_PIPELINE_ENABLED=False)")
     if EOD_PROCESSED_ENABLED or EOD_TARGET_ENABLED:
         _add_cron("daily_eod", partial(run_step, "eod"), day_of_week=EOD_DATA_DAY_OF_WEEK,
                   hour=EOD_DATA_HOUR, minute=EOD_DATA_MINUTE, desc="PROCESSED + target for today")

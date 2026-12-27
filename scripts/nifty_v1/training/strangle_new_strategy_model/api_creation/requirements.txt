@@ -6,3 +6,6 @@ pyarrow>=14.0.0
 scipy>=1.10.0
 apscheduler>=3.10.0
 gunicorn>=21.0.0; platform_system != "Windows"
+# optional: train_models_backlog.py --executor papermill
+papermill>=2.6.0
+ipykernel>=6.0.0

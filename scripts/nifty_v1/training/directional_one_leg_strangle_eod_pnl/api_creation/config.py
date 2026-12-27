@@ -49,22 +49,17 @@ PREDICTION_DATA_MODE = "historical"  # flip to "live_hybrid" for production same
 WRITE_LIVE_PARQUET_ON_FEED = True
 
 # ---------------------------------------------------------------------------
-# Daily schedule (Asia/Kolkata), Mon–Fri; every daily step no-ops on NSE holidays:
-#   17:00 fetch NIFTY spot/futures/options  (nifty_current_day_fno_spot_data.py)
-#   17:15 fetch India VIX                   (indiavix_current_day_spot_data.py)
-#   17:30 promote data/algotrading → raw    (promote_algotrading_daily_to_raw.py)
-#   18:00 PROCESSED + target for that day   (eod_data_jobs.py)
-# Sunday 18:30 weekly train for next Monday's OOT week (weekly_train_job.py)
+# Schedule (Asia/Kolkata):
+#   Mon–Fri 18:00 PROCESSED + target for that day (daily_data_jobs.py → eod_data_jobs.py; no-op on NSE holidays)
+#   Sun     18:30 weekly train for next Monday's OOT week (weekly_train_job.py)
 # Schedulers start under `python app.py` and gunicorn (one process holds the lock).
+#
+# The day's raw data is fetched (17:00 NIFTY, 17:15 VIX) and promoted (17:30) by the
+# separate data-fetch API: niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py
+# (service nifty-data-fetch-api, port 8103). The 18:00 step waits for its promote.
 # ---------------------------------------------------------------------------
-DAILY_DATA_PIPELINE_ENABLED = True
-DAILY_DATA_DAY_OF_WEEK = "mon-fri"
-DAILY_FETCH_NIFTY_TIME = (17, 0)
-DAILY_FETCH_VIX_TIME = (17, 15)
-DAILY_PROMOTE_TIME = (17, 30)
-DAILY_FETCH_CLIENT_ID = "DM372"  # XTS account whose tokens are in Redis (needs REDIS_CLIENT_PNL_PASSWORD)
-DAILY_FETCH_DIR = REPO_DIR / "algotrademodel" / "niftyspotfutureoptioncurrentdaydatafetchcode_"
-ALGOTRADING_DATA_DIR = REPO_DIR / "data" / "algotrading"
+DATA_FETCH_DIR = REPO_DIR / "algotrademodel" / "niftyspotfutureoptioncurrentdaydatafetchcode_"
+DATA_FETCH_PROMOTE_LOCK = REPO_DIR / "data" / "api_logs" / "v1" / "nifty" / "data_fetch" / "locks" / "promote.lock"
 NSE_HOLIDAY_ENDPOINT = "https://api.upstox.com/v2/market/holidays/"
 SCHEDULER_LOCK_PATH = LIVE_PARQUET_DIR / "scheduler.lock"
 

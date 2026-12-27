@@ -356,27 +356,27 @@ Flip to `hybrid` + set `LIVE_CUTOVER_DATE` (e.g. `"2026-12-01"`) when live saved
 
 `GET /data/source` · `POST /data/parquet/compact` · `POST /data/overlay/materialize`
 
-### Cron jobs (APScheduler inside Flask — all ON)
+### Cron jobs (APScheduler inside Flask)
 
 Timezone: **Asia/Kolkata**. Requires `apscheduler`. Schedulers start under both `python app.py` and `gunicorn app:app`; the first API process to start takes `data/live_feed/v1/nifty/parquet/scheduler.lock`, so only one process schedules (restart the API after changing `config.py`). Status: `GET /data/daily/status` (jobs + next run times + today's step state), `GET /data/source` → `scheduler`, `GET /train/weekly/status`.
 
+> **Raw data comes from the data-fetch API:** the 17:00 NIFTY fetch, 17:15 VIX fetch and 17:30
+> promote run in `niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py` (port **8103**,
+> service `nifty-data-fetch-api.service`, logs `data/api_logs/v1/nifty/data_fetch/`), not in this API.
+
 | Job id | Flag in `config.py` | Schedule | What it does |
 |--------|---------------------|----------|--------------|
-| `daily_fetch_nifty` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:00** | `nifty_current_day_fno_spot_data.py DM372 <today>` → `data/algotrading/nifty_{spot,future,option}_data/<today>.csv` |
-| `daily_fetch_vix` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:15** | `indiavix_current_day_spot_data.py DM372 <today>` → `data/algotrading/indiavix_spot_data/<today>.csv` |
-| `daily_promote` | `DAILY_DATA_PIPELINE_ENABLED` | Mon–Fri **17:30** | `promote_algotrading_daily_to_raw.py --date <today>` → `NIFTY_OPTION_{year}.parquet`, `NIFTY_SPOT.csv`, `INDIA_VIX_1m_*` (dates already present are skipped) |
 | `daily_eod` | `EOD_PROCESSED_ENABLED` / `EOD_TARGET_ENABLED` | Mon–Fri **18:00** | `eod_data_jobs.py`: append new minutes into `NIFTY_OPTION_PROCESSED_{year}`, then label every PROCESSED day missing from the one-leg **next_nearest** target |
 | `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:30** | Append missing PROCESSED / target / combine through Friday → train next Monday's OOT week into `MODEL_DIR` (`weekly_train_job.py`) |
 
-#### Daily data pipeline (`daily_data_jobs.py`)
+#### Daily 18:00 step (`daily_data_jobs.py`)
 
-- **Holidays:** every daily step first checks the NSE calendar (Upstox holiday list, cached in `nse_holidays/<year>.json`, plus weekday). Holiday/weekend → logs `SKIP … market closed` and runs nothing. NSE special sessions (e.g. Muhurat) count as trading days.
-- **No duplicates:** a step that already succeeded for a date is not re-run (`state/<date>.json`); per-step file locks block overlapping runs; promote/PROCESSED/target only append missing dates/minutes.
-- **Ordering:** promote waits for a still-running fetch; eod waits for a still-running promote.
-- **Checks:** fetch = that day's CSVs exist with rows (the fetch scripts exit 0 even on errors); promote = raw options/spot/VIX contain the day; eod = target reaches the day.
-- **Needs** `REDIS_CLIENT_PNL_PASSWORD` in the API process environment (fetch fails fast with a clear log line otherwise). Client id: `DAILY_FETCH_CLIENT_ID`.
-- **Logs** → `data/api_logs/v1/nifty/directional_buy/daily_data/`: `daily_data.log`, `runs.jsonl`, `last_status.json`, `state/<date>.json`, `output/<date>/<step>.log` (full script output), plus `daily_data_<step>` events in the API `events.log`.
-- **CLI:** `python daily_data_jobs.py --step all|fetch_nifty|fetch_vix|promote|eod [--date YYYY-MM-DD] [--force]` · `--check-calendar --date …` · `--status`.
+- **Holidays:** first checks the NSE calendar (Upstox holiday list, cached in `nse_holidays/<year>.json`, plus weekday). Holiday/weekend → logs `SKIP … market closed` and runs nothing. NSE special sessions (e.g. Muhurat) count as trading days.
+- **No duplicates:** not re-run once it succeeded for a date (`state/<date>.json`); a file lock blocks overlapping runs; PROCESSED/target only append missing minutes/days.
+- **Ordering:** waits while the data-fetch API's promote is still running (its `data_fetch/locks/promote.lock`), then checks raw options/spot/VIX contain the day.
+- **Checks:** target reaches the day (fails if the day's raw options were never promoted).
+- **Logs** → `data/api_logs/v1/nifty/directional_buy/daily_data/`: `daily_data.log`, `runs.jsonl`, `last_status.json`, `state/<date>.json`, `output/<date>/eod.log` (full output), plus `daily_data_eod` events in the API `events.log`.
+- **CLI:** `python daily_data_jobs.py --step eod [--date YYYY-MM-DD] [--force]` · `--check-calendar --date …` · `--status`.
 
 #### EOD job details
 

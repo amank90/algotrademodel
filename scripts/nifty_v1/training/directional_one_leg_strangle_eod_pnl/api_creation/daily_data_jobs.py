@@ -1,18 +1,16 @@
 """
-Daily market-data pipeline — Flask APScheduler cron (Mon–Fri) or CLI.
+Daily 18:00 EOD step — Flask APScheduler cron (Mon–Fri) or CLI.
 
-Steps for one trade date (default: today IST), each run as a subprocess:
-  17:00 fetch_nifty  nifty_current_day_fno_spot_data.py  → data/algotrading/nifty_{spot,future,option}_data/<date>.csv
-  17:15 fetch_vix    indiavix_current_day_spot_data.py   → data/algotrading/indiavix_spot_data/<date>.csv
-  17:30 promote      promote_algotrading_daily_to_raw.py --date <date>
-                     → NIFTY_OPTION_{year}.parquet, NIFTY_SPOT.csv, INDIA_VIX_1m_* (skips dates already present)
-  18:00 eod          eod_data_jobs.py (PROCESSED append + target for every missing day)
+  18:00 eod   eod_data_jobs.py (PROCESSED append + target for every missing day), run as a subprocess
 
-Every step first checks the NSE calendar (Upstox holiday list + weekday). On a
-holiday/weekend the step only logs "SKIP" and writes nothing. A step that already
-succeeded for that date is not re-run (unless force=True), so a double trigger does
-not duplicate anything. promote waits for a still-running fetch; eod waits for a
-still-running promote.
+The day's raw files are fetched (17:00/17:15) and promoted (17:30) by the separate
+data-fetch API (niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py);
+eod waits if that API's promote is still running, then checks the raw files have the day.
+
+The step first checks the NSE calendar (Upstox holiday list + weekday). On a
+holiday/weekend it only logs "SKIP" and writes nothing. If it already succeeded for
+that date it is not re-run (unless force=True), so a double trigger does not
+duplicate anything.
 
 Logs (append-only) under data/api_logs/v1/nifty/directional_buy/daily_data/:
   daily_data.log          readable step lines (START / SKIP / OK / FAILED)
@@ -24,8 +22,8 @@ Logs (append-only) under data/api_logs/v1/nifty/directional_buy/daily_data/:
 An event `daily_data_<step>` is also appended to the API events.jsonl / events.log.
 
 CLI:
-  python daily_data_jobs.py --step all                 # all four steps for today
-  python daily_data_jobs.py --step promote --date 2026-12-24
+  python daily_data_jobs.py --step eod                 # today
+  python daily_data_jobs.py --step eod --date 2026-12-24
   python daily_data_jobs.py --check-calendar --date 2026-12-25
   python daily_data_jobs.py --status
 """
@@ -48,9 +46,8 @@ from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 from config import (
-    ALGOTRADING_DATA_DIR,
-    DAILY_FETCH_CLIENT_ID,
-    DAILY_FETCH_DIR,
+    DATA_FETCH_DIR,
+    DATA_FETCH_PROMOTE_LOCK,
     NSE_HOLIDAY_ENDPOINT,
     REPO_DIR,
 )
@@ -64,17 +61,9 @@ LOCK_DIR = LOG_DIR / "locks"
 HOLIDAY_CACHE_DIR = LOG_DIR / "nse_holidays"
 STATUS_PATH = LOG_DIR / "last_status.json"
 
-STEPS = ("fetch_nifty", "fetch_vix", "promote", "eod")
-FETCH_OUTPUTS = {
-    "fetch_nifty": ("nifty_spot_data", "nifty_future_data", "nifty_option_data"),
-    "fetch_vix": ("indiavix_spot_data",),
-}
-FETCH_SCRIPTS = {
-    "fetch_nifty": "nifty_current_day_fno_spot_data.py",
-    "fetch_vix": "indiavix_current_day_spot_data.py",
-}
-STEP_TIMEOUT_SEC = {"fetch_nifty": 60 * 60, "fetch_vix": 20 * 60, "promote": 30 * 60, "eod": 90 * 60}
-WAIT_FOR_PREVIOUS_SEC = 60 * 60
+STEPS = ("eod",)
+STEP_TIMEOUT_SEC = {"eod": 90 * 60}
+WAIT_FOR_PROMOTE_SEC = 60 * 60
 WAIT_POLL_SEC = 30
 
 log = logging.getLogger("daily_data")
@@ -242,22 +231,11 @@ def status() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Output checks
 # ---------------------------------------------------------------------------
-def _csv_rows(path: Path) -> int:
-    if not path.is_file():
-        return 0
-    with path.open("rb") as fh:
-        return max(sum(1 for _ in fh) - 1, 0)
-
-
-def _fetch_outputs(step: str, day: date) -> dict[str, int]:
-    return {folder: _csv_rows(ALGOTRADING_DATA_DIR / folder / f"{day.isoformat()}.csv") for folder in FETCH_OUTPUTS[step]}
-
-
 def _promote_module():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "promote_algotrading_daily_to_raw", DAILY_FETCH_DIR / "promote_algotrading_daily_to_raw.py"
+        "promote_algotrading_daily_to_raw", DATA_FETCH_DIR / "promote_algotrading_daily_to_raw.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
@@ -313,68 +291,34 @@ def _run_subprocess(step: str, day: date, cmd: list[str], cwd: Path) -> dict[str
     }
 
 
-def _step_running(step: str) -> bool:
-    with _file_lock(step, blocking=False) as got:
-        return not got
+def _data_fetch_promote_running() -> bool:
+    """True while the data-fetch API's promote step holds its lock."""
+    if not DATA_FETCH_PROMOTE_LOCK.is_file():
+        return False
+    with DATA_FETCH_PROMOTE_LOCK.open("a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        return False
 
 
-def _wait_while_running(day: date, steps: tuple[str, ...], waiter: str) -> None:
-    deadline = time.monotonic() + WAIT_FOR_PREVIOUS_SEC
-    while True:
-        running = [s for s in steps if _step_running(s)]
-        if not running:
-            return
+def _wait_for_data_fetch_promote(day: date) -> None:
+    deadline = time.monotonic() + WAIT_FOR_PROMOTE_SEC
+    while _data_fetch_promote_running():
         if time.monotonic() > deadline:
-            log.warning("%s %s: still running after %ss: %s — continuing", waiter, day, WAIT_FOR_PREVIOUS_SEC, running)
+            log.warning("eod %s: data-fetch promote still running after %ss — continuing", day, WAIT_FOR_PROMOTE_SEC)
             return
-        log.info("%s %s: waiting for %s to finish", waiter, day, running)
+        log.info("eod %s: waiting for data-fetch API promote to finish", day)
         time.sleep(WAIT_POLL_SEC)
 
 
 # ---------------------------------------------------------------------------
 # Steps
 # ---------------------------------------------------------------------------
-def _do_fetch(step: str, day: date) -> tuple[str, dict[str, Any]]:
-    if not os.environ.get("REDIS_CLIENT_PNL_PASSWORD"):
-        return "failed", {"error": "REDIS_CLIENT_PNL_PASSWORD is not set in the API process environment"}
-    cmd = [sys.executable, FETCH_SCRIPTS[step], DAILY_FETCH_CLIENT_ID, day.isoformat()]
-    res = _run_subprocess(step, day, cmd, DAILY_FETCH_DIR)
-    res["output_rows"] = _fetch_outputs(step, day)
-    if res["market_closed_msg"] and not any(res["output_rows"].values()):
-        return "skipped_holiday", {**res, "note": "fetch script reported market closed"}
-    missing = [k for k, n in res["output_rows"].items() if n <= 0]
-    if res["timed_out"] or res["returncode"] != 0 or missing:
-        res["error"] = (
-            "timeout" if res["timed_out"]
-            else f"exit code {res['returncode']}" if res["returncode"] != 0
-            else f"no rows written for {missing} (script exits 0 on errors — see output_log)"
-        )
-        return "failed", res
-    return "success", res
-
-
-def _do_promote(day: date) -> tuple[str, dict[str, Any]]:
-    _wait_while_running(day, ("fetch_nifty", "fetch_vix"), "promote")
-    inputs = {**_fetch_outputs("fetch_nifty", day), **_fetch_outputs("fetch_vix", day)}
-    if not any(inputs.values()):
-        return "failed", {"inputs": inputs, "error": f"no data/algotrading CSVs for {day} — fetch did not run or failed"}
-    cmd = [sys.executable, "promote_algotrading_daily_to_raw.py", "--date", day.isoformat()]
-    res = _run_subprocess("promote", day, cmd, DAILY_FETCH_DIR)
-    res["inputs"] = inputs
-    res["raw_has_day"] = raw_has_day(day)
-    missing = [k for k, ok in res["raw_has_day"].items() if not ok]
-    if res["timed_out"] or res["returncode"] != 0 or missing:
-        res["error"] = (
-            "timeout" if res["timed_out"]
-            else f"exit code {res['returncode']}" if res["returncode"] != 0
-            else f"raw files still missing {day} for {missing}"
-        )
-        return "failed", res
-    return "success", res
-
-
 def _do_eod(day: date) -> tuple[str, dict[str, Any]]:
-    _wait_while_running(day, ("promote",), "eod")
+    _wait_for_data_fetch_promote(day)
     raw = raw_has_day(day)
     if not raw["options"]:
         log.warning("eod %s: raw NIFTY_OPTION parquet has no rows for this day — target will only catch up older days", day)
@@ -447,12 +391,7 @@ def run_step(step: str, *, trade_date: str | date | None = None, force: bool = F
         log.info("START %s %s | pid=%s force=%s calendar=%s", step, day, os.getpid(), force, calendar["reason"])
         _update_day_state(day, step, {**summary, "status": "running"}, calendar)
         try:
-            if step in FETCH_SCRIPTS:
-                status_, detail = _do_fetch(step, day)
-            elif step == "promote":
-                status_, detail = _do_promote(day)
-            else:
-                status_, detail = _do_eod(day)
+            status_, detail = _do_eod(day)
         except Exception as e:
             status_, detail = "failed", {"error": str(e), "traceback": traceback.format_exc()}
         summary.update(detail)
@@ -460,7 +399,7 @@ def run_step(step: str, *, trade_date: str | date | None = None, force: bool = F
         _update_day_state(day, step, summary)
 
     _record_step(summary)
-    brief = {k: summary.get(k) for k in ("output_rows", "raw_has_day", "eod_summary", "output_log") if summary.get(k) is not None}
+    brief = {k: summary.get(k) for k in ("raw_has_day", "eod_summary", "output_log") if summary.get(k) is not None}
     if status_ == "success":
         log.info("OK %s %s | %.1fs | %s", step, day, summary["seconds"], json.dumps(brief, default=str))
         if summary.get("warning"):
@@ -480,7 +419,7 @@ def run_all(*, trade_date: str | None = None, force: bool = False) -> list[dict[
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Daily fetch → promote → PROCESSED/target pipeline.")
+    ap = argparse.ArgumentParser(description="Daily 18:00 PROCESSED/target step (after the data-fetch API's promote).")
     ap.add_argument("--step", choices=(*STEPS, "all"), default=None)
     ap.add_argument("--date", default=None, help="Trade date YYYY-MM-DD (default: today IST)")
     ap.add_argument("--force", action="store_true", help="Re-run a step that already succeeded for the date")
