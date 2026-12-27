@@ -250,16 +250,34 @@ Manual: `POST /train/weekly {"execute_notebook": false}` patches `OOT_FIRST_MOND
 `train_models_backlog.py` — CLI only (same idea as one-leg / `run_test_pipeline` catch-up).  
 Scans API **entry ∩ path** trees for the last complete OOT week (`lgbm_binary_pos.pkl` +
 `features.csv` + `summary.json` in both), then trains every missing week through the
-**Monday after the last completed Friday** (prediction week). Before training (and even when
-models are already current), catch-ups strangle **target** + rebuilds
-`strangle_wing_winrate_120m.parquet` (skips `TradeDate`s already present). Patches + executes
-`train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb` with `SKIP_EXISTING=True`.
+**Monday after the last completed Friday** (prediction week), capped by option data. Before
+training (and even when models are already current) it catches up, only where needed:
+
+| Step | What is written |
+|------|-----------------|
+| PROCESSED | only raw minutes newer than the processed max (skipped if raw is not ahead) |
+| Target | processed session days missing from the target; the **latest labelled day** is relabelled and replaced only if its labels changed (day first labelled from partial minutes) |
+| Winrate | `strangle_wing_winrate_120m.parquet` rebuilt after any target write |
+| Combine | entry + path quarter files get **only the missing (or relabelled) days appended**; existing rows untouched. Only days from `first missing OOT Monday − 7 months` (= notebook `LOAD_START`) are built; override with `--combine-since` |
+| Models | missing OOT weeks only (`SKIP_EXISTING=True`) |
+
+Notebook execution (`--executor`):
+
+- `direct` (default) — `notebook_train_runner.py` runs the patched notebook's code cells in-process
+  (cwd = repo root). Skips the entry-90m cell (API serves y120 + path; add `--include-90m` to train it)
+  and aborts before training if `CFG120` / `CFGPATH` model dirs differ from the API dirs.
+- `papermill` — full notebook (also trains 90m), executed `.ipynb` saved next to the log.
+- `nbconvert` — full notebook via `jupyter nbconvert` (jupyter not installed by default).
+
+Runs write `data/live_feed/v1/nifty/strangle_backlog_train_runs/`: patched `*.input.ipynb`,
+streamed `*.log`, and `manifest_*.json`.
 
 ```bash
 cd api_creation
-python train_models_backlog.py --plan-only             # JSON plan + target pending days
+python train_models_backlog.py --plan-only             # JSON plan: weeks, target days, combine quarters
 python train_models_backlog.py --dry-run               # patch notebook, do not execute
-python train_models_backlog.py                         # target/winrate catch-up + train
+python train_models_backlog.py                         # catch-up + train (direct executor)
+python train_models_backlog.py --executor papermill    # same, full notebook via papermill
 python train_models_backlog.py --skip-target-catchup   # models only
 ```
 

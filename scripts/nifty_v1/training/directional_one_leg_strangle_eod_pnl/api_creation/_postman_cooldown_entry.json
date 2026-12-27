@@ -12,177 +12,133 @@
       "side": "CE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 225.0,
-      "oi": 255190.0,
-      "volume": 5265.0
+      "option_close": 225.0
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24150.0,
-      "option_close": 196.6,
-      "oi": 128895.0,
-      "volume": 1885.0
+      "option_close": 196.6
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 170.5,
-      "oi": 697775.0,
-      "volume": 3250.0
+      "option_close": 170.5
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24250.0,
-      "option_close": 147.0,
-      "oi": 169455.0,
-      "volume": 845.0
+      "option_close": 147.0
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24300.0,
-      "option_close": 125.5,
-      "oi": 812565.0,
-      "volume": 1365.0
+      "option_close": 125.5
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24350.0,
-      "option_close": 107.0,
-      "oi": 125060.0,
-      "volume": 520.0
+      "option_close": 107.0
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24400.0,
-      "option_close": 89.9,
-      "oi": 677755.0,
-      "volume": 4875.0
+      "option_close": 89.9
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24450.0,
-      "option_close": 75.35,
-      "oi": 119925.0,
-      "volume": 130.0
+      "option_close": 75.35
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24500.0,
-      "option_close": 62.7,
-      "oi": 988195.0,
-      "volume": 7215.0
+      "option_close": 62.7
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24550.0,
-      "option_close": 52.1,
-      "oi": 124475.0,
-      "volume": 130.0
+      "option_close": 52.1
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24600.0,
-      "option_close": 42.7,
-      "oi": 598000.0,
-      "volume": 1560.0
+      "option_close": 42.7
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 147.1,
-      "oi": 417885.0,
-      "volume": 6045.0
+      "option_close": 147.1
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24050.0,
-      "option_close": 127.2,
-      "oi": 108225.0,
-      "volume": 3575.0
+      "option_close": 127.2
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24000.0,
-      "option_close": 109.9,
-      "oi": 941720.0,
-      "volume": 15795.0
+      "option_close": 109.9
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 23950.0,
-      "option_close": 94.45,
-      "oi": 131430.0,
-      "volume": 585.0
+      "option_close": 94.45
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 23900.0,
-      "option_close": 80.9,
-      "oi": 439270.0,
-      "volume": 1365.0
+      "option_close": 80.9
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 23850.0,
-      "option_close": 68.75,
-      "oi": 88400.0,
-      "volume": 65.0
+      "option_close": 68.75
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 23800.0,
-      "option_close": 59.2,
-      "oi": 499330.0,
-      "volume": 4745.0
+      "option_close": 59.2
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23750.0,
-      "option_close": 50.45,
-      "oi": 44200.0,
-      "volume": 130.0
+      "option_close": 50.45
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23700.0,
-      "option_close": 42.85,
-      "oi": 489125.0,
-      "volume": 2015.0
+      "option_close": 42.85
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23650.0,
-      "option_close": 35.9,
-      "oi": 78780.0,
-      "volume": 65.0
+      "option_close": 35.9
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23600.0,
-      "option_close": 31.4,
-      "oi": 709215.0,
-      "volume": 2015.0
+      "option_close": 31.4
     }
   ]
 }

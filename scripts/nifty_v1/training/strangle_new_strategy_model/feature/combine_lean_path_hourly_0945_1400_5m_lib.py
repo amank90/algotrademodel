@@ -592,10 +592,16 @@ def build_quarter(
     trend: pd.DataFrame,
     winrate: pd.DataFrame,
     wings: Iterable[int] = base.FOCUS_WINGS,
+    only_days: Iterable[pd.Timestamp] | None = None,
 ) -> pd.DataFrame | None:
     entries = load_target_entries(repo, year, quarter)
     if entries is None or entries.empty:
         return None
+    if only_days is not None:
+        keep_days = {pd.Timestamp(d).normalize() for d in only_days}
+        entries = entries.loc[entries["TradeDate"].isin(keep_days)].copy()
+        if entries.empty:
+            return None
     entries = entries.loc[entries["wing_k"].isin(list(wings))].copy()
     entries = base.keep_nearest_two_expiries(entries)
 
@@ -711,6 +717,13 @@ def run_all(
         written.append(fp)
         print("  wrote", fp.name, "rows", len(df))
 
+    write_catalog(repo)
+    print("Wrote", len(written), "quarter files + catalog")
+    return odir
+
+
+def write_catalog(repo: Path) -> Path:
+    odir = out_dir(repo)
     catalog = {
         "entry_window": {"start": str(ENTRY_START), "end": str(ENTRY_END)},
         "feature_end": str(FEATURE_END),
@@ -734,5 +747,4 @@ def run_all(
     pd.DataFrame(
         [{"feature": f, **FEATURE_EXPLAINABILITY.get(f, {})} for f in MODEL_FEATURE_COLS]
     ).to_csv(odir / "FEATURE_CATALOG.csv", index=False)
-    print("Wrote", len(written), "quarter files + catalog")
-    return odir
+    return odir / "SIGNAL_GROUPS.json"

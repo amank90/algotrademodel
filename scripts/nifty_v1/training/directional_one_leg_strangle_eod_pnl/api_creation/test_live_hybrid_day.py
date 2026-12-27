@@ -79,7 +79,7 @@ def _raw_day(day: pd.Timestamp) -> pd.DataFrame:
         raise SystemExit(f"raw options missing: {fp}")
     table = pq.read_table(
         fp,
-        columns=["Datetime", "ExpiryDate", "StrikePrice", "CE/PE", "Close", "Volume", "OpenInterest"],
+        columns=["Datetime", "ExpiryDate", "StrikePrice", "CE/PE", "Close"],
         filters=[
             ("Datetime", ">=", pd.Timestamp(f"{day.date()} 09:15")),
             ("Datetime", "<=", pd.Timestamp(f"{day.date()} 14:00")),
@@ -156,8 +156,6 @@ def build_minutes(day: str, expiry: str, spot: pd.DataFrame, vix: pd.DataFrame, 
                         "wing_k": k,
                         "strike": strike,
                         "option_close": float(row["Close"]),
-                        "oi": float(row["OpenInterest"]) if pd.notna(row["OpenInterest"]) else 0.0,
-                        "volume": float(row["Volume"]) if pd.notna(row["Volume"]) else 0.0,
                     }
                 )
         minutes[str(ts)] = {

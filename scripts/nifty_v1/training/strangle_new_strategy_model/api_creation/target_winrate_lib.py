@@ -96,8 +96,48 @@ def trade_date_already_in_target(day: pd.Timestamp) -> bool:
     return bool((td == day).any())
 
 
-def update_target_for_day(trade_date: str | pd.Timestamp | None = None) -> dict[str, Any]:
-    """Label one trade date into the strangle target parquet (skip if already present)."""
+_TARGET_KEYS = ["Datetime", "wing_k", "pe_strike", "ce_strike", "ExpiryDate"]
+
+
+def _same_day_labels(old_day: pd.DataFrame, new_day: pd.DataFrame) -> bool:
+    """True when recomputed rows for a day match the stored rows (keys + numeric labels)."""
+    if len(old_day) != len(new_day):
+        return False
+    cols = [c for c in new_day.columns if c in old_day.columns]
+    a = old_day[cols].copy()
+    b = new_day[cols].copy()
+    for df in (a, b):
+        df["Datetime"] = pd.to_datetime(df["Datetime"])
+        df["ExpiryDate"] = pd.to_datetime(df["ExpiryDate"]).dt.normalize()
+        df["wing_k"] = df["wing_k"].astype(int)
+        for c in ("pe_strike", "ce_strike"):
+            df[c] = df[c].astype(float)
+    a = a.sort_values(_TARGET_KEYS).reset_index(drop=True)
+    b = b.sort_values(_TARGET_KEYS).reset_index(drop=True)
+    if not a[_TARGET_KEYS].equals(b[_TARGET_KEYS]):
+        return False
+    for c in cols:
+        if c in _TARGET_KEYS:
+            continue
+        if pd.api.types.is_numeric_dtype(a[c]) and pd.api.types.is_numeric_dtype(b[c]):
+            av = a[c].to_numpy(dtype=float)
+            bv = b[c].to_numpy(dtype=float)
+            if not np.allclose(av, bv, rtol=1e-9, atol=1e-9, equal_nan=True):
+                return False
+    return True
+
+
+def update_target_for_day(
+    trade_date: str | pd.Timestamp | None = None,
+    *,
+    refill_existing: bool = False,
+) -> dict[str, Any]:
+    """Label one trade date into the strangle target parquet.
+
+    Days already in the target are skipped unless `refill_existing`: then the
+    day is relabelled from PROCESSED and its rows are replaced only when the
+    labels changed (a day first labelled from partial minutes).
+    """
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
     if trade_date is None:
         day = _latest_processed_day()
@@ -132,7 +172,8 @@ def update_target_for_day(trade_date: str | pd.Timestamp | None = None) -> dict[
         "labelled_rows": 0,
     }
 
-    if trade_date_already_in_target(day):
+    already = trade_date_already_in_target(day)
+    if already and not refill_existing:
         result["skipped"] = True
         result["note"] = f"target already has {day.date()} — skipped (no write, no duplicacy)"
         return result
@@ -154,26 +195,34 @@ def update_target_for_day(trade_date: str | pd.Timestamp | None = None) -> dict[
 
     new_df = pd.DataFrame(rows)
     new_df["TradeDate"] = pd.to_datetime(new_df["TradeDate"]).dt.normalize()
-    new_df = new_df.drop_duplicates(
-        subset=["Datetime", "wing_k", "pe_strike", "ce_strike", "ExpiryDate"],
-        keep="last",
-    )
+    new_df = new_df.drop_duplicates(subset=_TARGET_KEYS, keep="last")
 
     if out_pq.exists():
         old = pd.read_parquet(out_pq)
         old["TradeDate"] = pd.to_datetime(old["TradeDate"]).dt.normalize()
-        kept = old.loc[old["TradeDate"] != day]
-        merged = pd.concat([kept, new_df], ignore_index=True)
-        result["mode"] = "append_new_day"
+        day_mask = old["TradeDate"] == day
+        if already:
+            old_day = old.loc[day_mask]
+            result["rows_before"] = int(len(old_day))
+            if _same_day_labels(old_day, new_df):
+                result["skipped"] = True
+                result["note"] = f"target {day.date()} already complete — labels unchanged (no write)"
+                return result
+            result["mode"] = "refill_existing_day"
+            result["rows_added"] = int(len(new_df) - len(old_day))
+        else:
+            result["mode"] = "append_new_day"
+        merged = pd.concat([old.loc[~day_mask], new_df], ignore_index=True)
     else:
         merged = new_df
         result["mode"] = "create_quarter"
 
-    merged = merged.drop_duplicates(
-        subset=["Datetime", "wing_k", "pe_strike", "ce_strike", "ExpiryDate"],
-        keep="last",
-    ).sort_values(["Datetime", "wing_k"]).reset_index(drop=True)
-    merged.to_parquet(out_pq, index=False)
+    merged = merged.drop_duplicates(subset=_TARGET_KEYS, keep="last").sort_values(
+        ["Datetime", "wing_k"]
+    ).reset_index(drop=True)
+    tmp = out_pq.with_name(out_pq.name + ".tmp")
+    merged.to_parquet(tmp, index=False)
+    tmp.replace(out_pq)
     result["wrote"] = True
     result["quarter_rows_after"] = int(len(merged))
     if "return_120m_pct" in new_df.columns:

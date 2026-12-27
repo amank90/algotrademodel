@@ -48,12 +48,27 @@ PREDICTION_DATA_MODE = "historical"  # flip to "live_hybrid" for production same
 # Also write day-level + compactable parquet on every /feed/minute (recommended True)
 WRITE_LIVE_PARQUET_ON_FEED = True
 
+# ---------------------------------------------------------------------------
+# Schedule (Asia/Kolkata):
+#   Mon–Fri 18:00 PROCESSED + target for that day (daily_data_jobs.py → eod_data_jobs.py; no-op on NSE holidays)
+#   Sun     18:30 weekly train for next Monday's OOT week (weekly_train_job.py)
+# Schedulers start under `python app.py` and gunicorn (one process holds the lock).
+#
+# The day's raw data is fetched (17:00 NIFTY, 17:15 VIX) and promoted (17:30) by the
+# separate data-fetch API: niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py
+# (service nifty-data-fetch-api, port 8103). The 18:00 step waits for its promote.
+# ---------------------------------------------------------------------------
+DATA_FETCH_DIR = REPO_DIR / "algotrademodel" / "niftyspotfutureoptioncurrentdaydatafetchcode_"
+DATA_FETCH_PROMOTE_LOCK = REPO_DIR / "data" / "api_logs" / "v1" / "nifty" / "data_fetch" / "locks" / "promote.lock"
+NSE_HOLIDAY_ENDPOINT = "https://api.upstox.com/v2/market/holidays/"
+SCHEDULER_LOCK_PATH = LIVE_PARQUET_DIR / "scheduler.lock"
+
 # Weekly training (Flask APScheduler)
-WEEKLY_TRAIN_ENABLED = False  # turn on when ready to schedule
-WEEKLY_TRAIN_DAY_OF_WEEK = "sun"  # mon..sun — run after week close
+WEEKLY_TRAIN_ENABLED = True
+WEEKLY_TRAIN_DAY_OF_WEEK = "sun"  # after week close; trains next Monday's OOT week
 WEEKLY_TRAIN_HOUR = 18
-WEEKLY_TRAIN_MINUTE = 0
-# Notebook used by the weekly job (Part A/B/C pipeline)
+WEEKLY_TRAIN_MINUTE = 30
+# Notebook whose Part C config + train helpers the weekly job executes (parity source)
 WEEKLY_PIPELINE_NOTEBOOK = (
     REPO_DIR
     / "algotrademodel"
@@ -70,18 +85,18 @@ WEEKLY_TRAIN_MODEL_GROUP = (
 )
 
 # ---------------------------------------------------------------------------
-# EOD data pipelines (raw day landed → PROCESSED → target). Default OFF.
+# EOD data pipelines (raw day landed → PROCESSED → target).
 # ---------------------------------------------------------------------------
 # 1) Check latest-year raw NIFTY_OPTION_{year}.parquet for new rows and append
 #    into NIFTY_OPTION_PROCESSED_{year}.parquet (same BS path as process notebook).
-# 2) Label that latest day into
+# 2) Label every PROCESSED day not yet in
 #    target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400
-# Run via Flask APScheduler cron after raw options for the day are updated (no HTTP trigger).
-EOD_PROCESSED_ENABLED = False
-EOD_TARGET_ENABLED = False
+# Run via Flask APScheduler cron after the 17:30 promote (no HTTP trigger).
+EOD_PROCESSED_ENABLED = True
+EOD_TARGET_ENABLED = True
 EOD_DATA_DAY_OF_WEEK = "mon-fri"  # APScheduler cron day_of_week
-EOD_DATA_HOUR = 18  # Asia/Kolkata — after cash close + raw drop
-EOD_DATA_MINUTE = 30
+EOD_DATA_HOUR = 18  # Asia/Kolkata — after 17:30 promote of the day's raw files
+EOD_DATA_MINUTE = 0
 
 # Single rolling model tree (no "group"). One OOT-week folder loaded at a time.
 MODEL_DIR = MODEL_ROOT / "one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling"

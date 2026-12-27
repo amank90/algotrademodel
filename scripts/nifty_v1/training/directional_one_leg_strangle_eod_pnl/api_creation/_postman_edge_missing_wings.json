@@ -10,9 +10,7 @@
       "side": "PE",
       "wing_k": 6,
       "strike": 24000.0,
-      "option_close": 74.1,
-      "oi": 1,
-      "volume": 1
+      "option_close": 74.1
     }
   ]
 }

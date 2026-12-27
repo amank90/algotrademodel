@@ -12,177 +12,133 @@
       "side": "CE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 222.35,
-      "oi": 245505.0,
-      "volume": 10920.0
+      "option_close": 222.35
     },
     {
       "side": "CE",
       "wing_k": 1,
       "strike": 24150.0,
-      "option_close": 194.95,
-      "oi": 124215.0,
-      "volume": 1885.0
+      "option_close": 194.95
     },
     {
       "side": "CE",
       "wing_k": 2,
       "strike": 24200.0,
-      "option_close": 169.15,
-      "oi": 661050.0,
-      "volume": 8255.0
+      "option_close": 169.15
     },
     {
       "side": "CE",
       "wing_k": 3,
       "strike": 24250.0,
-      "option_close": 145.85,
-      "oi": 166660.0,
-      "volume": 2405.0
+      "option_close": 145.85
     },
     {
       "side": "CE",
       "wing_k": 4,
       "strike": 24300.0,
-      "option_close": 124.05,
-      "oi": 804115.0,
-      "volume": 4095.0
+      "option_close": 124.05
     },
     {
       "side": "CE",
       "wing_k": 5,
       "strike": 24350.0,
-      "option_close": 105.75,
-      "oi": 119730.0,
-      "volume": 1625.0
+      "option_close": 105.75
     },
     {
       "side": "CE",
       "wing_k": 6,
       "strike": 24400.0,
-      "option_close": 89.0,
-      "oi": 668005.0,
-      "volume": 13260.0
+      "option_close": 89.0
     },
     {
       "side": "CE",
       "wing_k": 7,
       "strike": 24450.0,
-      "option_close": 74.55,
-      "oi": 121030.0,
-      "volume": 455.0
+      "option_close": 74.55
     },
     {
       "side": "CE",
       "wing_k": 8,
       "strike": 24500.0,
-      "option_close": 62.15,
-      "oi": 914810.0,
-      "volume": 10725.0
+      "option_close": 62.15
     },
     {
       "side": "CE",
       "wing_k": 9,
       "strike": 24550.0,
-      "option_close": 51.4,
-      "oi": 120575.0,
-      "volume": 910.0
+      "option_close": 51.4
     },
     {
       "side": "CE",
       "wing_k": 10,
       "strike": 24600.0,
-      "option_close": 42.2,
-      "oi": 568230.0,
-      "volume": 19955.0
+      "option_close": 42.2
     },
     {
       "side": "PE",
       "wing_k": 0,
       "strike": 24100.0,
-      "option_close": 147.4,
-      "oi": 382200.0,
-      "volume": 19825.0
+      "option_close": 147.4
     },
     {
       "side": "PE",
       "wing_k": 1,
       "strike": 24050.0,
-      "option_close": 128.2,
-      "oi": 94445.0,
-      "volume": 4420.0
+      "option_close": 128.2
     },
     {
       "side": "PE",
       "wing_k": 2,
       "strike": 24000.0,
-      "option_close": 109.6,
-      "oi": 935090.0,
-      "volume": 12805.0
+      "option_close": 109.6
     },
     {
       "side": "PE",
       "wing_k": 3,
       "strike": 23950.0,
-      "option_close": 93.95,
-      "oi": 125645.0,
-      "volume": 1365.0
+      "option_close": 93.95
     },
     {
       "side": "PE",
       "wing_k": 4,
       "strike": 23900.0,
-      "option_close": 80.25,
-      "oi": 411840.0,
-      "volume": 9425.0
+      "option_close": 80.25
     },
     {
       "side": "PE",
       "wing_k": 5,
       "strike": 23850.0,
-      "option_close": 68.55,
-      "oi": 88140.0,
-      "volume": 1170.0
+      "option_close": 68.55
     },
     {
       "side": "PE",
       "wing_k": 6,
       "strike": 23800.0,
-      "option_close": 58.8,
-      "oi": 476515.0,
-      "volume": 3380.0
+      "option_close": 58.8
     },
     {
       "side": "PE",
       "wing_k": 7,
       "strike": 23750.0,
-      "option_close": 50.35,
-      "oi": 27820.0,
-      "volume": 1560.0
+      "option_close": 50.35
     },
     {
       "side": "PE",
       "wing_k": 8,
       "strike": 23700.0,
-      "option_close": 42.65,
-      "oi": 471185.0,
-      "volume": 13845.0
+      "option_close": 42.65
     },
     {
       "side": "PE",
       "wing_k": 9,
       "strike": 23650.0,
-      "option_close": 36.35,
-      "oi": 77805.0,
-      "volume": 1040.0
+      "option_close": 36.35
     },
     {
       "side": "PE",
       "wing_k": 10,
       "strike": 23600.0,
-      "option_close": 31.2,
-      "oi": 691145.0,
-      "volume": 1300.0
+      "option_close": 31.2
     }
   ]
 }
