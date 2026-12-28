@@ -1,4 +1,4 @@
-"""Append-only API event log for model load, prepare, feed, decide, entry, exit, and failures.
+"""Append-only API event log for model load, prepare, decide, entry, exit, and failures.
 
 Each recorded hit stores the request body as input and the JSON response as output.
 
@@ -87,15 +87,6 @@ def _slim_prepare(payload: dict[str, Any], body: dict[str, Any]) -> dict[str, An
     }
 
 
-def _entry_i(result: dict[str, Any], payload: dict[str, Any]) -> int:
-    details = result.get("entry_details") or payload.get("entry_details") or {}
-    raw = result.get("entry_i", details.get("entry_i", payload.get("entries_today", 1)))
-    try:
-        return int(raw)
-    except Exception:
-        return 1
-
-
 def record_response(
     *,
     path: str,
@@ -137,84 +128,25 @@ def record_response(
         log_event(event, ok=ok, detail={**base, **_slim_prepare(payload, body)})
         return
 
-    if path == "/feed/minute":
-        log_event(
-            "feed" if ok else "feed_failure",
-            ok=ok,
-            detail={
-                **base,
-                "datetime": payload.get("datetime") or body.get("datetime"),
-                "expiry": body.get("expiry"),
-            },
-        )
-        return
-
     if path != "/decide":
         return
 
-    result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
-    action = str(result.get("action") or "")
-    reason = result.get("reason")
-    details = result.get("entry_details") or payload.get("entry_details") or {}
+    action = payload.get("action")
+    reason = payload.get("reason")
     detail = {
         **base,
         "datetime": payload.get("datetime") or body.get("datetime"),
         "expiry": body.get("expiry"),
-        "mode": payload.get("mode") or body.get("mode"),
-        "prediction_data_mode": payload.get("prediction_data_mode"),
-        "oot_week": payload.get("oot_week"),
-        "feature_source": payload.get("feature_source"),
-        "entries_today": payload.get("entries_today"),
-        "thr_applied": payload.get("thr_applied") or result.get("thr_applied"),
-        "action": action or None,
+        "action": action,
         "reason": reason,
     }
     if not ok:
         log_event("decide_failure", ok=False, detail=detail)
-        return
-    if action == "enter":
-        entry_i = _entry_i(result, payload)
-        log_event(
-            "reentry" if entry_i > 1 else "entry",
-            ok=True,
-            detail={
-                **detail,
-                "entry_i": entry_i,
-                "wing_k": details.get("wing_k"),
-                "pe_strike": details.get("pe_strike"),
-                "ce_strike": details.get("ce_strike"),
-                "p120": result.get("p120", details.get("p120")),
-                "entry_pe": details.get("entry_pe"),
-                "entry_ce": details.get("entry_ce"),
-            },
-        )
-        return
-    if action == "exit":
-        log_event(
-            "exit",
-            ok=True,
-            detail={
-                **detail,
-                "exit_reason": result.get("exit_reason"),
-                "premium_return_pct": result.get("premium_return_pct"),
-                "exit_pe": result.get("exit_pe"),
-                "exit_ce": result.get("exit_ce"),
-                "free_at": result.get("free_at"),
-                "wing_k": details.get("wing_k"),
-                "entry_i": details.get("entry_i"),
-            },
-        )
-        return
-    if reason in _REENTRY_BLOCK_REASONS:
-        log_event(
-            "reentry_blocked",
-            ok=True,
-            detail={
-                **detail,
-                "free_at": result.get("free_at"),
-                "minutes_remaining": result.get("minutes_remaining"),
-                "entries_remaining": result.get("entries_remaining"),
-            },
-        )
-        return
-    log_event("decide", ok=True, detail=detail)
+    elif action == "enter":
+        log_event("entry", ok=True, detail=detail)
+    elif action == "exit":
+        log_event("exit", ok=True, detail=detail)
+    elif reason in _REENTRY_BLOCK_REASONS:
+        log_event("reentry_blocked", ok=True, detail=detail)
+    else:
+        log_event("decide", ok=True, detail=detail)

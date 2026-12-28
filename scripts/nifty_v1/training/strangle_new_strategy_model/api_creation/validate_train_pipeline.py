@@ -140,7 +140,8 @@ def validate_train_pipeline(*, sample_week: str | None = None) -> dict[str, Any]
             "has_SKIP_EXISTING": has_skip,
             "note": (
                 "No parameters cell → papermill -p will not override knobs. "
-                "weekly_train_job patches OOT_FIRST_MONDAY / DATA_THROUGH / SKIP_EXISTING into a copy."
+                "weekly_train_job → train_models_backlog patches OOT_FIRST_MONDAY / DATA_THROUGH / "
+                "SKIP_EXISTING / RUN_ROLLING_BACKTEST into a copy."
             ),
         }
     )

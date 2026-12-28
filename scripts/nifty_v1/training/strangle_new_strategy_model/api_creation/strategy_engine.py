@@ -1,4 +1,4 @@
-"""Locked short-strangle decide: week60 thr, trend filters, path exit, 5m SL."""
+"""3-model short-strangle decide: min(p90,p120) wing pick, week thr + wing set, trend filters, path exit, 5m SL."""
 from __future__ import annotations
 
 from typing import Any
@@ -208,8 +208,9 @@ def evaluate_entry(
 ) -> dict[str, Any]:
     """
     candidates: each must include wing_k, pe_strike, ce_strike, pe_close, ce_close,
-    spot_close. p120 + trend filters are filled by /decide (entry_signals) before
-    this runs; predict_entry is used only when p120 is still missing.
+    spot_close (send wings 0-4; other wings are ignored). p90, p120
+    + trend filters are filled by /decide before this runs; the models are called
+    here only when p90 / p120 are still missing.
     """
     if not store.loaded or store.active is None:
         raise RuntimeError("models not loaded; POST /models/load first")
@@ -250,49 +251,68 @@ def evaluate_entry(
             ),
         }
 
-    allow = set(int(x) for x in STRATEGY["wings_allow"])
+    allow = tuple(int(x) for x in thr_store.wings_for_week(store.active.monday))
     thr = thr_store.thr_for_week(store.active.monday)
     spot = float(state.latest_spot())
-    present = filter_present_exact_strangles(candidates, spot)
+    universe = set(int(w) for w in STRATEGY["wing_universe"])
+    present = [
+        c for c in filter_present_exact_strangles(candidates, spot) if int(c["wing_k"]) in universe
+    ]
     scored: list[dict[str, Any]] = []
-    for c in present:
-        wk = int(c["wing_k"])
-        if wk not in allow:
-            continue
+    for c in sorted(present, key=lambda r: int(r["wing_k"])):
         row = dict(c)
-        if "p120" in row and row["p120"] is not None:
-            p120 = float(row["p120"])
-        else:
-            p120 = store.predict_entry(row)
-        row["p120"] = p120
-        row["thr_applied"] = thr
-        if p120 < thr:
-            continue
-        ok, why = passes_trend_filters(row)
-        if not ok:
-            row["filter_fail"] = why
-            continue
+        if row.get("p120") is None:
+            row["p120"] = store.predict_entry(row)
+        if row.get("p90") is None:
+            row["p90"] = store.predict_entry90(row)
+        row["p120"] = float(row["p120"])
+        row["p90"] = float(row["p90"])
+        row["score_min"] = min(row["p90"], row["p120"])
         scored.append(row)
 
+    base = {
+        "thr_applied": thr,
+        "wings_allow": list(allow),
+        "n_candidates": len(candidates or []),
+        "n_exact_wings": len(present),
+        "wings_scored": [int(r["wing_k"]) for r in scored],
+    }
     if not scored:
+        return {"action": "no_entry", "reason": "no_exact_wings", **base}
+
+    # one wing per clock: max min(p90, p120), ties → lower wing
+    best = dict(max(scored, key=lambda r: (r["score_min"], -int(r["wing_k"]))))
+    pick = {
+        "picked_wing": int(best["wing_k"]),
+        "p90": best["p90"],
+        "p120": best["p120"],
+        "score_min": best["score_min"],
+    }
+    if int(best["wing_k"]) not in allow:
+        return {
+            "action": "no_entry",
+            "reason": "picked_wing_not_allowed",
+            **base,
+            **pick,
+            "message": f"top min(p90,p120) wing {best['wing_k']} not in week wings {list(allow)}",
+        }
+    if best["p120"] < thr:
         return {
             "action": "no_entry",
             "reason": "andgate_not_met",
-            "thr_applied": thr,
-            "n_candidates": len(candidates or []),
-            "n_exact_wings": len(present),
-            "message": "no wing passed thr + trend filters",
+            **base,
+            **pick,
+            "message": "picked wing p120 below week thr",
         }
-
-    # prefer lower wing, then higher p120
-    if STRATEGY["prefer_lower_wing"]:
-        scored.sort(key=lambda r: (int(r["wing_k"]), -float(r["p120"])))
-    else:
-        scored.sort(key=lambda r: (-float(r["p120"]), int(r["wing_k"])))
-    best = scored[0]
-    best = dict(best)
-    best["n_candidates"] = len(candidates or [])
-    best["n_exact_wings"] = len(present)
+    ok, why = passes_trend_filters(best)
+    if not ok:
+        return {
+            "action": "no_entry",
+            "reason": "trend_filter",
+            "filter_fail": why,
+            **base,
+            **pick,
+        }
     pe = float(best["pe_close"])
     ce = float(best["ce_close"])
     state.entries_today += 1
@@ -308,17 +328,16 @@ def evaluate_entry(
         entry_i=int(state.entries_today),
         p120=float(best["p120"]),
         thr_applied=float(thr),
+        p90=float(best["p90"]),
+        score_min=float(best["score_min"]),
     )
     state.open_trade = ot
     return {
         "action": "enter",
         "reason": "enter",
-        "p120": ot.p120,
-        "thr_applied": thr,
+        **base,
+        **pick,
         "entry_details": state.open_trade_dict(),
-        "n_passed": len(scored),
-        "n_candidates": len(candidates or []),
-        "n_exact_wings": len(present),
     }
 
 
@@ -361,6 +380,7 @@ def evaluate_exit(
     ce_close: float,
     path_features: dict[str, Any] | None = None,
     p_path: float | None = None,
+    live: bool = False,
 ) -> dict[str, Any]:
     if state.open_trade is None:
         return {
@@ -443,6 +463,7 @@ def evaluate_exit(
 
             source = "none"
             scored = None
+            path_error = None
             if request_p_path is not None and not request_p_path_consumed:
                 scored = request_p_path
                 source = "request"
@@ -451,16 +472,27 @@ def evaluate_exit(
                 scored = store.predict_path(path_features)
                 source = "predict_path"
             else:
-                # historical replay: p_path warmed at /session/prepare from scored_path_steps
-                hit = p_path_from_scored_book(
-                    entry_ts=ot.entry_ts,
-                    pred_ts=pred_dt,
-                    wing_k=int(ot.wing_k),
-                    horizon_min=int(horizon),
-                )
+                hit = None
+                if not live:
+                    # historical replay: p_path warmed at /session/prepare from scored_path_steps
+                    hit = p_path_from_scored_book(
+                        entry_ts=ot.entry_ts,
+                        pred_ts=pred_dt,
+                        wing_k=int(ot.wing_k),
+                        horizon_min=int(horizon),
+                    )
                 if hit is not None:
                     scored = float(hit["p_path"])
                     source = "scored_book"
+                elif live:
+                    try:
+                        from feature_builder import build_path_features
+
+                        feats = build_path_features(ot, pred_dt, exit_dt, int(horizon))
+                        scored = store.predict_path(feats)
+                        source = "live_path_features"
+                    except Exception as e:
+                        path_error = str(e)
 
             if scored is None:
                 path_block = _path_model_payload(
@@ -471,7 +503,9 @@ def evaluate_exit(
                     pred_datetime=str(pred_dt),
                     scheduled_exit_datetime=str(exit_dt),
                     message=(
-                        "path checkpoint due - omit p_path only if session prepare warmed "
+                        f"path checkpoint due but path features failed: {path_error}"
+                        if path_error
+                        else "path checkpoint due - omit p_path only if session prepare warmed "
                         "scored path book for this entry, else pass p_path or path_features"
                     ),
                 )
@@ -661,6 +695,7 @@ def decide(
     path_features: dict[str, Any] | None = None,
     p_path: float | None = None,
     entry_details: dict[str, Any] | None = None,
+    live: bool = False,
 ) -> dict[str, Any]:
     mode = str(mode).lower()
     now = pd.Timestamp(now).floor("min")
@@ -681,6 +716,7 @@ def decide(
             ce_close=float(ce_close),
             path_features=path_features,
             p_path=p_path,
+            live=live,
         )
 
     # auto
@@ -695,6 +731,7 @@ def decide(
             ce_close=float(ce_close),
             path_features=path_features,
             p_path=p_path,
+            live=live,
         )
     return evaluate_entry(state, store, thr_store, now=now, candidates=candidates or [])
 
@@ -712,6 +749,8 @@ def apply_entry_details(state: SessionState, details: dict[str, Any]) -> None:
         entry_i=int(details.get("entry_i") or state.entries_today or 1),
         p120=float(details.get("p120") or np.nan),
         thr_applied=float(details.get("thr_applied") or np.nan),
+        p90=float(details["p90"]) if details.get("p90") is not None else None,
+        score_min=float(details["score_min"]) if details.get("score_min") is not None else None,
         soft_exit_at=details.get("soft_exit_at"),
         soft_exit_reason=details.get("soft_exit_reason"),
         last_p_path=(

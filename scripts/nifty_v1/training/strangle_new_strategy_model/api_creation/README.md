@@ -1,8 +1,7 @@
-# Short-strangle adaptive API (week60 + 5m SL)
+# Short-strangle API (3 models, weekly threshold and wing set)
 
-Live Flask API for the locked stack in  
-`backtest/backtest_strangle_month_adaptive_5m_sl.ipynb`  
-(tag **`b072_a070_lb60_w1234_sr5`** — leak-safe **week lookback 60d** thr, not calendar-month map).
+Live Flask API for the locked backtest `backtest/backtest_strangle_3model_dyn_wing0_5m_sl.ipynb`
+(tag `3model_prepick04_min_dyn_w0_lb60_delta0_w1234_sr5`). It sells a Nifty strangle on the **nearest** expiry.
 
 ## Server addresses
 
@@ -11,299 +10,346 @@ Live Flask API for the locked stack in
 | **Live VM** | `http://34.93.14.93:8102` |
 | Local Flask | `http://127.0.0.1:8089` |
 
-Health: `GET http://34.93.14.93:8102/health`  
-One-leg live API: `http://34.93.14.93:8101`  
-Gunicorn on the VM must run with **1 worker** (`-w 1`) so load / prepare / decide share the same in-memory session.
-
-## What it implements
-
-| Piece | Locked value |
-|-------|----------------|
-| Entry model | `strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m/{OOT-Monday}/` |
-| Path model | `strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m/{OOT-Monday}/` |
-| Entry thr | week60 parquet / `clip(0.72+0.70*(raw-0.72), 0.75, 0.90)` |
-| Wings | `{1,2,3,4}`, prefer lower wing |
-| Filters | sess break, roll15 break, `sr_mins_15 ≤ 5` |
-| Path exit | `p_path < 0.45` at checkpoints (180/240/300/360, lead 60m) |
-| Hard SL | capital return **&lt; −4%** on 5m marks |
-| Entry clocks | **15m** grid **09:45–13:15** (no entries in between) |
-| Exit / hard SL / path | **5m** bars only (no in-between) |
-| Path (2nd) model | Called at pred clocks = exit − 60m for horizons 180/240/300/360; response includes `path_model`. Historical: `/session/prepare` warms `scored_path_steps` so exit may **omit `p_path`** (`source=scored_book`). Or pass `path_features` / `p_path`. |
-| Max entries / cooldown | **2 / day**, **15m** after exit |
-| Capital / lot / slip | 225000 / 65 / 0.5%–0.5% |
-
-## Day flow
+Health: `GET http://34.93.14.93:8102/health`. The directional buy API is on `http://34.93.14.93:8101`.
+Gunicorn on the VM must run with **1 worker** (`-w 1`) so load, prepare and decide share the same in-memory session.
 
 ```bash
 cd api_creation
 pip install -r requirements.txt
 python app.py   # local :8089
-# live: http://34.93.14.93:8102
 ```
 
-### 1) Load week + prediction mode
+## Daily timeline (IST)
+
+`POST /models/load` and then `POST /session/prepare` **must** be called before the first `/decide` of the day.
+
+| Time | What happens |
+|------|--------------|
+| **09:00** (recommended) | `POST /models/load` for this week's models |
+| **09:05** (recommended) | `POST /session/prepare` for today and the nearest expiry |
+| **09:15** | First `POST /decide`. Keep calling it **every minute** |
+| 09:15–09:44 | Warm-up: minutes are only stored to build rolling features |
+| **09:45** | First possible entry |
+| 09:45–13:15 | Entry window, checked every 15 minutes (09:45, 10:00, 10:15, …, 13:15) |
+| **13:15** | Last possible entry |
+| While in a trade | Exit is checked every 5 minutes (:00, :05, …) |
+| **15:15** | Last `/decide` and last possible exit. Any open trade is closed |
+
+`/decide` accepts `datetime` from **09:15 through 15:15** inclusive. Outside that range it returns HTTP 400.
+
+## Strategy
+
+| Piece | Value |
+|-------|-------|
+| Models | entry 90m (`p90`), entry 120m (`p120`), path (`p_path`), one set per OOT Monday |
+| Entry pick | Score wings 0–4 and take the wing with the highest `min(p90, p120)` |
+| Entry gate | Picked wing is in the week's wing set and `p120 >=` the week's threshold |
+| Weekly threshold | `clip(0.72 + 0.70 × (raw − 0.72), 0.75, 0.90)`, fitted on the prior 60 days |
+| Weekly wing set | Wings 1–4, or 0–4 when adding wing 0 did better over the prior 60 days |
+| Trend filters | No session break, no 15m range break, `sr_mins_15 <= 5` |
+| Stop loss | Capital return below −4%, checked on 5m bars |
+| Path exit | `p_path < 0.45` schedules an exit 60 minutes later |
+| Max entries | 2 per day, with a 15-minute cooldown after each exit |
+| Sizing | Capital 225,000, lot 65, slippage 0.5% on each side |
+
+Path checks run at entry + 120m, + 180m, + 240m and + 300m, and no later than 14:15. A low score sets `exit_at` to 60 minutes after the check.
+
+Model folders under `data/models/v1/nifty/`:
+
+- `strangle_fwd_binary_lean_0945_1315_5m_y90_rolling_6m/<OOT-Monday>/`
+- `strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m/<OOT-Monday>/`
+- `strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m/<OOT-Monday>/`
+
+## Upstox token
+
+The API reads option OI from Upstox, and uses Upstox prices only when `/decide` did not supply one. Set `UPSTOX_ACCESS_TOKEN` in the service environment or in a `.env` file in `api_creation/`, the workspace root, or `algotrademodel/fetch_data_script/`.
+
+## 1) Load models — `POST /models/load`
+
+Recommended at **09:00**. Required before `/session/prepare` and `/decide`.
 
 ```json
-POST /models/load
-{
-  "model_upload": true,
-  "prediction_data_mode": "historical",
-  "week": "2026-08-10"
-}
+{"model_upload": true, "prediction_data_mode": "live_hybrid", "week": "2026-11-16"}
 ```
 
-| `prediction_data_mode` | Use |
-|------------------------|-----|
-| `"historical"` | Prepare from raw spot/VIX; `/decide` may use `use_scored_book` |
-| `"live_hybrid"` | Priors historical; same-day bars from `/feed/minute` live parquet |
-
-### 2) Prepare day
-
-Warms morning bars **and** that day’s scored path `p_path` rows (`path_scores_warmed` in the response).
-
-```json
-POST /session/prepare
-{"trade_date": "2026-08-12", "expiry": "2026-08-25", "reset_entries": true}
-```
-
-Same-day prepare keeps `entries_today` unless `"reset_entries": true`. A new `trade_date` starts a clean day budget automatically.
-
-### 3) Feed (optional archive)
-
-```json
-POST /feed/minute
-{
-  "datetime": "2026-08-12 10:00:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24300.0,
-  "vix_close": 12.0,
-  "pe_close": 80.0,
-  "ce_close": 75.0,
-  "pe_strike": 24100.0,
-  "ce_strike": 24500.0
-}
-```
-
-### 4) Decide — **raw option legs only**
-
-Candidates = raw option tape: strikes + premiums + OI/volume (+ spot/VIX on the body).
-
-**Do not send (API strips / ignores and fills itself):**
-- Greeks: `pe_IV` / `ce_IV` / vegas / gammas / `abs_delta_sum`
-- Entry signals: `p120`, `broke_sess_high/low`, `broke_roll15_high/low`, `mins_below_support_15`, `mins_above_resist_15`
-
-| Built-in field | API source |
-|----------------|------------|
-| Entry features (all ~114) | **On the fly** from PROCESSED + spot/VIX (`feature_builder.py`, same math as combine_lean) |
-| `p120` | `predict_entry` on those live-built features |
-| Fallback | Greek enrich only if tape/build fails |
-
-Canonical raw body: **`_postman_raw_enter.json`** (wings 1..4).
-
-**Input (raw entry)**
-
-```json
-POST /decide
-{
-  "mode": "entry",
-  "datetime": "2026-09-04 10:00:00",
-  "expiry": "2026-09-08",
-  "spot_close": 23952.4,
-  "spot_high": 23952.7,
-  "spot_low": 23947.15,
-  "vix_close": 11.05,
-  "candidates": [
-    {
-      "wing_k": 1,
-      "pe_strike": 23900.0,
-      "ce_strike": 24000.0,
-      "pe_close": 62.25,
-      "ce_close": 96.6,
-      "pe_oi": 21704605.0,
-      "ce_oi": 21816470.0,
-      "pe_volume": 1511315.0,
-      "ce_volume": 1471925.0
-    }
-  ]
-}
-```
-
-**Output (enter excerpt — live)**
+Response (main fields):
 
 ```json
 {
   "ok": true,
-  "feature_source": "request_raw_signals_filled+greeks_predict",
-  "greeks_filled": true,
-  "signals_filled": true,
-  "thr_applied": 0.75,
-  "entries_today": 1,
-  "result": {
-    "action": "enter",
-    "n_passed": 1,
-    "p120": 0.772256392527344,
+  "oot_week": "2026-11-16",
+  "predict_from": "2026-11-16",
+  "predict_to": "2026-11-20",
+  "prediction_data_mode": "live_hybrid",
+  "week_params": {
+    "fine_tuned": true,
+    "oot_monday": "2026-11-16",
     "thr_applied": 0.75,
-    "entry_details": {
-      "side": "SHORT_STRANGLE",
-      "wing_k": 1,
-      "pe_strike": 23900.0,
-      "ce_strike": 24000.0,
-      "entry_pe": 62.25,
-      "entry_ce": 96.6,
-      "entry_credit": 158.85,
-      "entry_spot": 23952.4,
-      "entry_ts": "2026-09-04 10:00:00",
-      "expiry": "2026-09-08",
-      "p120": 0.772256392527344,
-      "thr_applied": 0.75
-    }
+    "wings_allow": [
+      1,
+      2,
+      3,
+      4
+    ]
   }
 }
 ```
 
-Response also includes `signals_meta` (which wings got scored `p120` vs spot filters / predict).
+- `week` is the Monday of the trading week. `asof` (any date in that week) also works. Leave both out to load the latest week on disk.
+- Check that `week_params.fine_tuned` is `true`. If that week was not fine-tuned, the API falls back to threshold 0.75 and wings 1–4.
 
-**Historical scored book** (still needs raw premiums on the request):
+| `prediction_data_mode` | Use |
+|------------------------|-----|
+| `live_hybrid` (default) | Live trading. Same-day data comes from `/decide`, OI from Upstox, prior days from disk |
+| `historical` | Replay of past days from stored data |
+
+## 2) Prepare the session — `POST /session/prepare`
+
+Recommended at **09:05**, after `/models/load`. Required before `/decide`.
 
 ```json
-POST /decide
+{"trade_date": "2026-11-17", "expiry": "2026-11-17"}
+```
+
+Response (main fields):
+
+```json
 {
-  "mode": "entry",
-  "use_scored_book": true,
-  "datetime": "2026-08-12 10:00:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24300.0,
-  "pe_close": 80.0,
-  "ce_close": 75.0
+  "ok": true,
+  "prepared": {
+    "entries_preserved": false,
+    "entries_today": 0,
+    "expiry": "2026-11-17",
+    "spot_0916": null,
+    "trade_date": "2026-11-17"
+  },
+  "live_inputs": {
+    "n_winrate_rows": 473,
+    "oi": {
+      "expiries_loaded": [
+        "2026-11-17"
+      ],
+      "source": "upstox",
+      "token_set": true,
+      "token_var": "UPSTOX_ACCESS_TOKEN"
+    },
+    "prior_session": "2026-11-16"
+  },
+  "thr_applied": 0.75,
+  "wings_allow": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "entries_today": 0,
+  "entries_remaining": 2,
+  "stored_minutes": {
+    "first_minute": null,
+    "last_minute": null,
+    "n_minutes": 0,
+    "trade_date": "2026-11-17"
+  }
 }
 ```
 
-**Exit / SL / path** (open trade or `entry_details`).  
-Historical: **omit `p_path`** — prepare already warmed scored path probs (`source=scored_book`).
+- `trade_date` must fall inside the loaded week (Monday–Friday).
+- `expiry` is the **nearest** Nifty expiry on or after `trade_date`. On expiry day, pass that same day.
+- Prepare loads prior-session data and the Upstox contract list. Check `live_inputs.oi.token_set`.
+- A new `trade_date` starts with a fresh entry count. Calling prepare again on the same day keeps stored minutes, the entry count and any open trade, so use the same body after a restart. Add `"reset_entries": true` only to wipe the day's trades.
+
+## 3) Decide — `POST /decide`
+
+Call once per minute from **09:15 to 15:15**. Every call stores that minute. The API builds all features itself and decides whether to enter, hold or exit.
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `datetime` | yes | Minute in IST, `YYYY-MM-DD HH:MM:00` |
+| `expiry` | recommended | Same expiry as prepare |
+| `spot_close` | yes | Nifty spot close for the minute |
+| `spot_high`, `spot_low` | recommended | Minute high and low; default to `spot_close` |
+| `vix_close` | yes (live) | India VIX close for the minute |
+| `wings` | yes | Wings 0–10, each with `wing_k`, `pe_strike`, `ce_strike`, `pe_close`, `ce_close` |
+| `entry` | while in a trade | The `entry` object returned by the `enter` response |
+
+Wing `k` is PE at ATM − 50k and CE at ATM + 50k, where ATM is spot rounded to the nearest 50. Only wings 0–4 are traded; wings 5–10 give the API more stored prices. OI, volume and greeks are not inputs.
+
+The 09:15 call is required, because features are anchored to that minute.
+
+### Entry call
+
+Shortened to 3 of the 11 wings. Send all of wings 0–10.
 
 ```json
-POST /decide
 {
-  "mode": "exit",
-  "datetime": "2026-08-12 12:00:00",
-  "expiry": "2026-08-25",
-  "pe_close": 95.0,
-  "ce_close": 92.0,
-  "entry_details": { "...from enter..." }
+  "datetime": "2026-11-17 10:00:00",
+  "expiry": "2026-11-17",
+  "spot_close": 25369.65,
+  "spot_high": 25375.3,
+  "spot_low": 25369.15,
+  "vix_close": 14.99,
+  "wings": [
+    {"wing_k": 0, "pe_strike": 25350.0, "ce_strike": 25350.0, "pe_close": 43.5, "ce_close": 65.3},
+    {"wing_k": 1, "pe_strike": 25300.0, "ce_strike": 25400.0, "pe_close": 27.2, "ce_close": 40.45},
+    {"wing_k": 10, "pe_strike": 24850.0, "ce_strike": 25850.0, "pe_close": 1.5, "ce_close": 0.65}
+  ]
 }
 ```
+
+Response:
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-11-17 10:00:00",
+  "action": "enter",
+  "reason": "enter",
+  "wing_k": 1,
+  "entry": {
+    "pe_strike": 25300.0,
+    "ce_strike": 25400.0,
+    "entry_pe": 27.2,
+    "entry_ce": 40.45
+  },
+  "p90": 0.833487215340728,
+  "p120": 0.8789685559375516,
+  "thr": 0.75
+}
+```
+
+### Exit call
+
+Same body plus `entry` on every call while the trade is open. You can replace `entry_pe` and `entry_ce` with your actual fill prices.
+
+```json
+{
+  "datetime": "2026-11-17 13:00:00",
+  "expiry": "2026-11-17",
+  "spot_close": 25445.45,
+  "spot_high": 25453.65,
+  "spot_low": 25443.75,
+  "vix_close": 15.47,
+  "wings": [
+    {"wing_k": 0, "pe_strike": 25450.0, "ce_strike": 25450.0, "pe_close": 41.25, "ce_close": 43.5},
+    {"wing_k": 1, "pe_strike": 25400.0, "ce_strike": 25500.0, "pe_close": 22.35, "ce_close": 22.95},
+    {"wing_k": 10, "pe_strike": 24950.0, "ce_strike": 25950.0, "pe_close": 0.95, "ce_close": 0.55}
+  ],
+  "entry": {"pe_strike": 25300.0, "ce_strike": 25400.0, "entry_pe": 27.2, "entry_ce": 40.45}
+}
+```
+
+Response:
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-11-17 13:00:00",
+  "action": "exit",
+  "reason": "path_exit",
+  "entry": {
+    "pe_strike": 25300.0,
+    "ce_strike": 25400.0,
+    "entry_pe": 27.2,
+    "entry_ce": 40.45
+  },
+  "return_pct": -0.3491,
+  "p_path": 0.055859169842181804,
+  "exit_pe": 5.5,
+  "exit_ce": 73.5
+}
+```
+
+If the entered strikes are no longer in wings 0–10, the API fetches their current prices from Upstox. After an `exit`, stop sending `entry`.
+
+### Responses
+
+| `action` | `reason` | Meaning |
+|----------|----------|---------|
+| `no_entry` | `warmup` | Before 09:45; minute stored |
+| `no_entry` | `stored` | Not an entry clock; minute stored |
+| `no_entry` | `andgate_not_met` | `p120` below the week's threshold |
+| `no_entry` | `picked_wing_not_allowed` | Best wing is outside the week's wing set |
+| `no_entry` | `sess_break`, `roll15_break`, `sr_mins_15` | Blocked by a trend filter |
+| `no_entry` | `in_cooldown_period`, `max_entries_reached` | Daily limits |
+| `no_entry` | `no_exact_wings` | None of wings 0–4 were in the request |
+| `enter` | `enter` | Open the trade and keep `entry` |
+| `hold` | `stored` | Between 5m bars; minute stored |
+| `hold` | `hold` | Stay in the trade. `exit_at` appears once a path exit is scheduled |
+| `exit` | `stop_loss_5m`, `path_exit`, `hold_to_last_path` | Close the trade |
+
+A `warning` field means a path check could not be scored; it is retried on the next 5m bar.
 
 ## Endpoints
 
 | Method | Path | Role |
 |--------|------|------|
-| GET | `/health` | week + mode + session |
-| GET | `/strategy/config` | locked knobs + thr status |
-| POST | `/models/load` | entry+path week + `prediction_data_mode` |
-| POST | `/session/prepare` | morning hydrate + day budget + warm path scores; send `"reset_entries": true` to wipe entries |
-| POST | `/feed/minute` | JSONL + live day parquet |
-| GET | `/feed/status` | feed archive status |
-| POST | `/decide` | enter / exit / auto |
-| POST | `/trade/force_flat` | clear open trade |
-| GET | `/data/source` | prediction + thr + scored book + EOD cron flags |
-| GET | `/train/validate` | entry+path layout + nested thr checks |
-| GET | `/train/validate_thr` | week60 thr formula vs parquet / API |
-| POST | `/train/weekly` | dry-run (default) or execute rolling train nb |
-| GET | `/train/weekly/status` | last weekly job |
+| GET | `/health` | Loaded week, mode and session |
+| GET | `/strategy/config` | Strategy settings and threshold status |
+| POST | `/models/load` | Load one week's three models, threshold and wing set |
+| POST | `/session/prepare` | Prepare the trading day |
+| POST | `/session/reset` | Prepare and wipe the day's trades |
+| GET | `/session/status` | Session state and stored minutes |
+| POST | `/decide` | Store the minute and enter, hold or exit |
+| POST | `/trade/force_flat` | Clear the open trade |
+| GET | `/data/source` | Data mode, thresholds and schedule |
+| GET | `/data/daily/status` | Scheduled jobs, next runs and last daily result |
+| GET | `/train/validate` | Check the training setup |
+| GET | `/train/validate_thr` | Check the threshold setup |
+| POST | `/train/weekly` | Manual weekly train and fine-tune |
+| GET | `/train/weekly/status` | Last weekly run |
+| POST | `/finetune/weekly` | Manual threshold and wing-set fine-tune |
+| GET | `/finetune/weekly/status` | Last fine-tune and a week's parameters |
 
-## Cron jobs (APScheduler inside Flask — all default OFF)
+## Scheduled jobs (IST)
 
-Timezone: **Asia/Kolkata**. Requires `apscheduler`. Schedulers start only when their enable flag(s) are True. Status: `GET /data/source` → `weekly_train` / `eod_data`, and `GET /train/weekly/status`.
+Jobs start with the API under `python app.py` and gunicorn. One process holds the scheduler lock. Each job runs 30 minutes after the matching directional API job and waits if that job is still running.
 
-| Job id | Flag(s) in `config.py` | Default schedule | What it does |
-|--------|------------------------|------------------|--------------|
-| `eod_data_refresh` | `EOD_TARGET_WINRATE_ENABLED` and/or `EOD_THR_CALIBRATION_ENABLED` | Mon–Fri **18:30** (`EOD_DATA_*`) | After raw (+ PROCESSED) land: (1) append latest day into strangle **target** + rebuild `strangle_wing_winrate_120m.parquet`; (2) week60 **thr** calibrate → `thr_week_lb60d_a070_floor075.parquet` (skip if that `oot_monday` already present) + reload `ThrStore` |
-| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:00** (`WEEKLY_TRAIN_*`) | Run `weekly_train_job.run_weekly_train(execute_notebook=True)` — patch + execute rolling entry120+path notebook for latest OOT Monday |
+| Job | When | What it does |
+|-----|------|--------------|
+| `daily_eod` | Mon–Fri **18:30** | Appends new minutes to `NIFTY_OPTION_PROCESSED_{year}`, labels every missing day in the strangle target and rebuilds `strangle_wing_winrate_120m.parquet`. Skips NSE holidays |
+| `weekly_train` | Sunday **19:00** | Catches up data through Friday, trains the three models for next Monday's week, then fine-tunes that week's threshold and wing set |
 
-### EOD job details
+Raw data is fetched and promoted at 17:30 by the separate data-fetch API (port 8103).
 
-No HTTP trigger for the cron itself. After the day’s **raw** options are updated (and PROCESSED is available):
+### Daily job
 
-1. **Target + winrate** (`EOD_TARGET_WINRATE_ENABLED`, default **False**)  
-   - Label latest PROCESSED day into  
-     `target_variable_strangle_pnl_90_120_hourly_1515_0930_1430`  
-     (skip if `TradeDate` already present — no duplicates).  
-   - Rebuild `strangle_wing_winrate_120m.parquet` from `return_120m_pct > 0`  
-     (prior sessions only: `shift(1)` + rolling 3d/7d).
-
-2. **Calibrated probability threshold** (`EOD_THR_CALIBRATION_ENABLED`, default **False**)  
-   - Leak-safe week60 fit on scored candidates (`TradeDate ∈ [mon−60d, mon)`):  
-     grid thr 0.55…0.85 maximizing sum `return_120m_pct` (wings 1–4 + trend filters).  
-   - `thr_applied = clip(0.72 + 0.70·(thr_raw − 0.72), 0.75, 0.90)`  
-   - Writes `thr_week_lb60d_a070_floor075.parquet` + `thr_raw_week_lb60d.parquet`  
-     only if that `oot_monday` is not already calibrated; reloads `ThrStore`.
-
-### Weekly train + thr fine-tune (manual or cron)
-
-**Models (rolling 6m):** notebook  
-`training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb`  
-writes one OOT-Monday folder under entry `…_y120_rolling_6m` and path `…_y_exit_rolling_6m`.  
-Manual: `POST /train/weekly {"execute_notebook": false}` patches `OOT_FIRST_MONDAY` / `DATA_THROUGH` into a copy (dry-run); `true` executes (needs papermill/jupyter).
-
-#### Standalone backlog trainer (not Flask)
-
-`train_models_backlog.py` — CLI only (same idea as one-leg / `run_test_pipeline` catch-up).  
-Scans API **entry ∩ path** trees for the last complete OOT week (`lgbm_binary_pos.pkl` +
-`features.csv` + `summary.json` in both), then trains every missing week through the
-**Monday after the last completed Friday** (prediction week), capped by option data. Before
-training (and even when models are already current) it catches up, only where needed:
-
-| Step | What is written |
-|------|-----------------|
-| PROCESSED | only raw minutes newer than the processed max (skipped if raw is not ahead) |
-| Target | processed session days missing from the target; the **latest labelled day** is relabelled and replaced only if its labels changed (day first labelled from partial minutes) |
-| Winrate | `strangle_wing_winrate_120m.parquet` rebuilt after any target write |
-| Combine | entry + path quarter files get **only the missing (or relabelled) days appended**; existing rows untouched. Only days from `first missing OOT Monday − 7 months` (= notebook `LOAD_START`) are built; override with `--combine-since` |
-| Models | missing OOT weeks only (`SKIP_EXISTING=True`) |
-
-Notebook execution (`--executor`):
-
-- `direct` (default) — `notebook_train_runner.py` runs the patched notebook's code cells in-process
-  (cwd = repo root). Skips the entry-90m cell (API serves y120 + path; add `--include-90m` to train it)
-  and aborts before training if `CFG120` / `CFGPATH` model dirs differ from the API dirs.
-- `papermill` — full notebook (also trains 90m), executed `.ipynb` saved next to the log.
-- `nbconvert` — full notebook via `jupyter nbconvert` (jupyter not installed by default).
-
-Runs write `data/live_feed/v1/nifty/strangle_backlog_train_runs/`: patched `*.input.ipynb`,
-streamed `*.log`, and `manifest_*.json`.
+- Target folder: `data/features/v1/nifty/target_variable_strangle_pnl_90_120_hourly_1515_0930_1430`.
+- A missed day is caught up on the next run. A day that already succeeded is not rerun.
+- Logs: `data/api_logs/v1/nifty/strangle_sell/daily_data/` and `.../strangle_sell/eod_data/`.
 
 ```bash
-cd api_creation
-python train_models_backlog.py --plan-only             # JSON plan: weeks, target days, combine quarters
-python train_models_backlog.py --dry-run               # patch notebook, do not execute
-python train_models_backlog.py                         # catch-up + train (direct executor)
-python train_models_backlog.py --executor papermill    # same, full notebook via papermill
-python train_models_backlog.py --skip-target-catchup   # models only
+python daily_data_jobs.py --step eod [--date YYYY-MM-DD] [--force]
+python daily_data_jobs.py --check-calendar --date YYYY-MM-DD
+python daily_data_jobs.py --status
+python eod_data_jobs.py --status
 ```
 
-**Entry probability thr** uses the same week60 shrink/floor as the EOD thr pipeline.  
-API serves **one flat thr per week** from `thr_week_lb60d_a070_floor075.parquet` (`p120 ≥ thr_applied`).
+### Weekly training and fine-tune
 
-Validate without retraining:
+1. Checks that raw option, spot and VIX data cover the week just finished.
+2. Catches up processed data, target, win rate and the entry and path feature files.
+3. Trains any missing weeks with `training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb`.
+4. Runs `weekly_finetune_job.py` for the same week and saves the threshold and wing set to `data/live_feed/v1/nifty/strangle_3model_dyn_wing0_weekly/weekly_params.parquet`.
+
+Fine-tune runs only after training succeeds. Run records are in `data/live_feed/v1/nifty/strangle_weekly_train_runs/`.
 
 ```bash
+python weekly_train_job.py --dry-run
+python weekly_train_job.py
+python weekly_finetune_job.py --oot-monday 2027-01-04
+python train_models_backlog.py --plan-only
 python validate_train_pipeline.py
 python validate_thr_pipeline.py
 ```
 
-## Notes
+`POST /train/weekly` is a dry run unless the body has `"execute_notebook": true`.
 
-- Folder name says *month_adaptive*; **locked thr is week60**. See `backtest/docs/backtest_strangle_month_adaptive_5m_sl.md`.
-- Entry legs are **raw** (price/OI/volume). Pre-built entry features come from **PROCESSED combine** (`feature_cache.combine_feature_row` → `predict_entry`). Path exit still uses scored path / `path_features` (omit client `p_path` for historical).
-- Missing thr weeks fall back to `thr_floor` until EOD thr calibration (or backtest thr artifacts) catch up.
-
-## Smoke / scenarios
+## Testing
 
 ```bash
-python smoke_test.py
-python _run_scenario_tests.py   # 30 cases → _scenario_test_results.json
-python test_local_api_full.py --base-url http://34.93.14.93:8102 --n 10 --seed 42
+python smoke_test.py   # against a running local API
+python test_local_api_full.py --inprocess --n 5
+python test_live_hybrid_day.py 2026-12-23   # against a running API, needs an expiry Upstox still lists
 ```
 
-See **`API_TESTING.md`**, **`API_TESTING.docx`**, **`API_TESTING.doc`** for full **Input + live Output** JSON (same style as one-leg). Regenerate Word: `python _md_to_doc.py`.  
-Re-capture: `python _capture_api_outputs.py` → `python _gen_api_testing_md.py`.
+Full request and response examples are in `API_TESTING.md` (also `API_TESTING.docx` and `API_TESTING.doc`, rebuilt with `python _md_to_doc.py`).

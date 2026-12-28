@@ -99,7 +99,8 @@ def validate_thr_pipeline(*, sample_weeks: int = 8) -> dict[str, Any]:
         if THR_RAW_PARQUET.is_file():
             raw = pd.read_parquet(THR_RAW_PARQUET)
             raw["oot_monday"] = pd.to_datetime(raw["oot_monday"]).dt.strftime("%Y-%m-%d")
-            rg = raw.groupby("oot_monday")["thr_raw"].first()
+            raw_col = "thr_raw" if "thr_raw" in raw.columns else "thr_raw_week60"
+            rg = raw.groupby("oot_monday")[raw_col].first()
             merged = g.set_index("oot_monday").join(rg.rename("raw_file"), how="inner")
             raw_match = float((merged["thr_raw"] - merged["raw_file"]).abs().max()) if len(merged) else None
             checks.append(

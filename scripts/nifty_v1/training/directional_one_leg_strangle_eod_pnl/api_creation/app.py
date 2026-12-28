@@ -1,21 +1,20 @@
 """
 Fast Flask API for directional buy (AND-gate next-nearest one-leg).
-One week of models preloaded; day cache + live /decide 09:45–14:00.
 
 Typical day (live_hybrid):
-  09:30  POST /models/load {"model_upload":true,"prediction_data_mode":"live_hybrid"}
-  09:30  POST /session/prepare {"trade_date","expiry","reset_entries":true}
-  09:45–14:00  POST /feed/minute and POST /decide each minute
+  POST /models/load {"model_upload":true,"prediction_data_mode":"live_hybrid"}
+  POST /session/prepare {"trade_date","expiry"}
+  POST /decide       every minute 09:15-14:15 (stores the minute; enters 09:46-14:00 on the prior minute's signal, exits until 14:15)
 
-
-Historical testing (default):
-  POST /models/load {"model_upload":true}  # prediction_data_mode defaults to historical
+Historical testing:
+  POST /models/load {"model_upload":true,"prediction_data_mode":"historical"}
 """
 from __future__ import annotations
 
 import fcntl
 import os
 import sys
+import threading
 import time
 from datetime import date, time as dt_time
 from functools import partial
@@ -41,23 +40,22 @@ from config import (
     WEEKLY_TRAIN_HOUR,
     WEEKLY_TRAIN_MINUTE,
 )
+import live_features
 from api_event_log import record_response
 from day_cache import CACHE
-from feature_builder import align_onthefly_to_joined, build_candidate_features
+from feature_builder import align_onthefly_to_joined, atm_strike, build_candidate_features, wing_strike
 from feature_cache import load_joined_feature_rows
-from minute_store import MINUTE_STORE
+from live_tape import LIVE_TAPE
 from model_store import STORE
 from prediction_data import (
-    allow_joined_features,
     get_mode as get_prediction_mode,
     hydrate_cache_for_prediction,
     is_live_hybrid,
-    live_day_status,
     set_mode as set_prediction_mode,
     status as prediction_status,
 )
-from session_state import STATE
-from strategy_engine import apply_entry_details, decide, evaluate_entry, evaluate_exit
+from session_state import STATE, OpenTrade
+from strategy_engine import apply_entry_details, entry_details_from_trade, evaluate_entry, evaluate_exit
 
 app = Flask(__name__)
 
@@ -73,6 +71,8 @@ except Exception:
 
 FEED_START = STRATEGY["feed_start"]
 FEED_END = STRATEGY["feed_end"]
+ENTRY_START = STRATEGY["entry_clock_start"]
+ENTRY_END = STRATEGY["entry_clock_end"]
 
 
 def _ok(payload: dict[str, Any], status: int = 200, t0: float | None = None):
@@ -88,11 +88,9 @@ def _err(msg: str, status: int = 400, t0: float | None = None):
 
 @app.after_request
 def _log_important_hit(resp):
-    """Keep an append-only log of load, prepare, feed, decide, entry, exit, reentry, and failures."""
+    """Keep an append-only log of load, prepare, decide, entry, exit, reentry, and failures."""
     try:
-        if request.path in ("/models/load", "/session/prepare", "/session/reset", "/decide") or (
-            request.method == "POST" and request.path == "/feed/minute"
-        ):
+        if request.path in ("/models/load", "/session/prepare", "/session/reset", "/decide"):
             body = request.get_json(silent=True) or {}
             payload = resp.get_json(silent=True) or {}
             record_response(
@@ -104,101 +102,6 @@ def _log_important_hit(resp):
     except Exception:
         pass
     return resp
-
-
-def _require_expiry_and_time(body: dict[str, Any]) -> pd.Timestamp:
-    """Every live call must send expiry + datetime; time must be in [09:45, 14:00]."""
-    if not body.get("expiry"):
-        raise KeyError("expiry required (next-nearest expiry YYYY-MM-DD)")
-    raw_ts = body.get("datetime") or body.get("timestamp") or body.get("time")
-    if not raw_ts:
-        raise KeyError("datetime required (e.g. '2026-10-15 09:45:00'); alias: timestamp / time")
-    ts = pd.Timestamp(raw_ts).floor("min")
-    t = ts.time()
-    if t < FEED_START or t > FEED_END:
-        raise ValueError(
-            f"datetime time {t} outside API window "
-            f"{FEED_START.strftime('%H:%M')}–{FEED_END.strftime('%H:%M')}"
-        )
-    return ts
-
-
-# Raw-style wing wire format (same spirit as NIFTY_OPTION_* tape).
-# IV / delta / gamma / vega are NEVER required from the client — API fills them
-# from NIFTY_OPTION_PROCESSED_* (historical) or Black–Scholes compute (live).
-REQUIRED_WING_FIELDS = ("side", "wing_k", "strike", "option_close")
-# oi / volume are optional — directional-buy model does not score them
-WING_K_RANGE = range(0, 11)  # 0..10 inclusive
-_CLIENT_GREEK_KEYS = ("iv", "delta", "abs_delta", "vega", "gamma", "theta")
-
-
-def _wing_oi(w: dict[str, Any]) -> Any:
-    if w.get("oi") is not None:
-        return w["oi"]
-    if w.get("OI") is not None:
-        return w["OI"]
-    if w.get("OpenInterest") is not None:
-        return w["OpenInterest"]
-    return None
-
-
-def _wing_volume(w: dict[str, Any]) -> Any:
-    if w.get("volume") is not None:
-        return w["volume"]
-    if w.get("Volume") is not None:
-        return w["Volume"]
-    return None
-
-
-def _wing_option_close(w: dict[str, Any]) -> Any:
-    if w.get("option_close") is not None:
-        return w["option_close"]
-    if w.get("Close") is not None:
-        return w["Close"]
-    if w.get("Option_Close") is not None:
-        return w["Option_Close"]
-    return None
-
-
-def _wing_strike(w: dict[str, Any]) -> Any:
-    if w.get("strike") is not None:
-        return w["strike"]
-    if w.get("StrikePrice") is not None:
-        return w["StrikePrice"]
-    return None
-
-
-def _prefer_processed_greeks() -> bool:
-    """Historical replay → PROCESSED tape; live_hybrid → compute on the fly."""
-    return not is_live_hybrid()
-
-
-def _enrich_wings_greeks(
-    wings: list[dict[str, Any]],
-    body: dict[str, Any],
-    *,
-    datetime: Any | None = None,
-) -> list[dict[str, Any]]:
-    from option_greeks import enrich_wings_with_greeks
-
-    ts = datetime or body.get("datetime") or body.get("timestamp") or body.get("time")
-    if ts is None:
-        raise KeyError("datetime required to enrich option greeks")
-    expiry = body.get("expiry")
-    if not expiry:
-        raise KeyError("expiry required to enrich option greeks")
-    spot = body.get("spot_close")
-    if spot is None:
-        spot = STATE.latest_spot() if STATE.spot_bars else float("nan")
-    if spot is None or not np.isfinite(float(spot)):
-        raise KeyError("spot_close required to enrich option greeks")
-    return enrich_wings_with_greeks(
-        wings,
-        datetime=ts,
-        expiry=expiry,
-        spot_close=float(spot),
-        prefer_processed=_prefer_processed_greeks(),
-    )
 
 
 def _require_models_loaded() -> None:
@@ -220,115 +123,6 @@ def _require_session_prepared(trade_date: date | None = None) -> None:
             f"session prepared for {STATE.trade_date}, but decide datetime is {trade_date}. "
             f"POST /session/prepare for {trade_date} first"
         )
-
-
-def _require_exit_wing(body: dict[str, Any], entry_details: dict[str, Any]) -> list[dict[str, Any]]:
-    """
-    Exit needs only the traded wing (or mark_option_close).
-    If wings[] is sent, must include the entered side/wing_k with option_close.
-    Greeks/IV are not accepted from the client — API fills them.
-    """
-    side = str(entry_details["side"]).upper()
-    wing_k = int(entry_details["wing_k"])
-    wings = body.get("wings")
-    if not wings:
-        if body.get("mark_option_close") is None:
-            raise KeyError(
-                "exit: pass mark_option_close OR wings[] with the entered leg "
-                f"({side} wing_k={wing_k})"
-            )
-        return []
-    if not isinstance(wings, list):
-        raise KeyError("wings must be a list")
-    matched = None
-    for i, w in enumerate(wings):
-        if not isinstance(w, dict):
-            raise KeyError(f"wings[{i}] must be an object")
-        if str(w.get("side", "")).upper() != side or int(w.get("wing_k", -1)) != wing_k:
-            continue
-        oc = _wing_option_close(w)
-        if oc is None and body.get("mark_option_close") is None:
-            raise KeyError(
-                f"exit wing {side}:{wing_k} missing option_close/Close (or pass mark_option_close)"
-            )
-        # normalize strike from entry if omitted; drop any client greeks
-        norm = {k: v for k, v in w.items() if k not in _CLIENT_GREEK_KEYS}
-        norm["side"] = side
-        norm["wing_k"] = wing_k
-        strike = _wing_strike(norm)
-        if strike is None:
-            strike = float(entry_details["strike"])
-        norm["strike"] = float(strike)
-        if oc is None:
-            oc = float(body["mark_option_close"])
-        norm["option_close"] = float(oc)
-        oi_val = _wing_oi(norm)
-        vol_val = _wing_volume(norm)
-        norm["oi"] = float(oi_val) if oi_val is not None else float("nan")
-        norm["volume"] = float(vol_val) if vol_val is not None else float("nan")
-        matched = norm
-        break
-    if matched is None:
-        raise KeyError(
-            f"exit wings[] must include the entered leg {side} wing_k={wing_k} "
-            "(full 22-wing chain not required on exit)"
-        )
-    return _enrich_wings_greeks([matched], body)
-
-
-def _require_ce_pe_wings(body: dict[str, Any]) -> list[dict[str, Any]]:
-    """
-    Entry input: the CE/PE wings actually present, wing_k 0..10, raw option style:
-      side, wing_k, strike (or StrikePrice), option_close (or Close)
-    A missing wing is left out. The API does not fill it with a nearest strike.
-    oi / volume are optional and unused by the directional-buy model.
-    Optional raw OHLC aliases accepted; IV/greeks must not be relied on —
-    any client greeks are stripped and replaced by PROCESSED lookup or BS compute.
-    """
-    wings = body.get("wings")
-    if not isinstance(wings, list) or not wings:
-        raise KeyError(
-            "wings required for entry — pass the available CE/PE options for wing_k 0..10"
-        )
-
-    seen: dict[tuple[str, int], dict[str, Any]] = {}
-    for i, w in enumerate(wings):
-        if not isinstance(w, dict):
-            raise KeyError(f"wings[{i}] must be an object")
-        # normalize aliases before required-field check
-        norm = {k: v for k, v in w.items() if k not in _CLIENT_GREEK_KEYS}
-        if "side" not in norm and norm.get("CE_PE") is not None:
-            norm["side"] = norm["CE_PE"]
-        if "side" not in norm and norm.get("CE/PE") is not None:
-            norm["side"] = norm["CE/PE"]
-        strike = _wing_strike(norm)
-        oc = _wing_option_close(norm)
-        if strike is None:
-            raise KeyError(f"wings[{i}] missing 'strike' (alias: StrikePrice)")
-        if oc is None:
-            raise KeyError(f"wings[{i}] missing 'option_close' (aliases: Close, Option_Close)")
-        if norm.get("wing_k") is None:
-            raise KeyError(f"wings[{i}] missing 'wing_k'")
-        oi_val = _wing_oi(norm)
-        vol_val = _wing_volume(norm)
-        side = str(norm["side"]).upper()
-        if side not in ("CE", "PE"):
-            raise KeyError(f"wings[{i}].side must be CE or PE, got '{norm['side']}'")
-        wing_k = int(norm["wing_k"])
-        if wing_k not in WING_K_RANGE:
-            raise KeyError(f"wings[{i}].wing_k must be 0..10, got {wing_k}")
-        norm["side"] = side
-        norm["wing_k"] = wing_k
-        norm["strike"] = float(strike)
-        norm["option_close"] = float(oc)
-        if oi_val is not None:
-            norm["oi"] = float(oi_val)
-        if vol_val is not None:
-            norm["volume"] = float(vol_val)
-        key = (side, wing_k)
-        seen[key] = norm
-
-    return _enrich_wings_greeks(list(seen.values()), body)
 
 
 @app.get("/health")
@@ -353,11 +147,7 @@ def cache_status():
 
 @app.post("/cache/upsert")
 def cache_upsert():
-    """
-    Host feeder: write historical bars + day priors into RAM cache.
-    This is where 09:15 / 09:16 (and any pre-09:45 history) live.
-    Live /decide must NOT send those anchors.
-    """
+    """Write historical bars + day priors into the RAM cache."""
     t0 = time.perf_counter()
     body = request.get_json(force=True, silent=True) or {}
     td = body.get("trade_date")
@@ -386,10 +176,6 @@ def cache_upsert():
             "upserted_bars": n,
             "anchors_from_cache": anchors,
             "cache": CACHE.snapshot(),
-            "note": (
-                "d_spot_pct_0916 uses spot@09:16 from cache for the AND-gate "
-                "(CE if >= +0.05%, PE if <= -0.05%). Live requests do not pass 09:16."
-            ),
         },
         t0=t0,
     )
@@ -416,9 +202,11 @@ def strategy_config():
             "api_window": {
                 "accepts_from": str(FEED_START),
                 "accepts_to": str(FEED_END),
-                "required_fields": ["expiry", "datetime"],
-                "required_wing_fields": list(REQUIRED_WING_FIELDS),
-                "optional_wing_fields": ["oi", "volume"],
+                "entry_from": str(ENTRY_START),
+                "entry_to": str(ENTRY_END),
+                "required_fields": ["datetime", "spot_close", "vix_close", "wings"],
+                "wing_fields": ["side", "wing_k", "strike", "option_close"],
+                "entry_fields": ["side", "strike", "entry_premium"],
             },
             "model_dir": str(MODEL_DIR),
             "feature_tiers": {
@@ -507,7 +295,7 @@ def _session_prepare_body(body: dict[str, Any], *, t0: float | None = None):
       - requires POST /models/load first
       - trade_date must fall in loaded OOT week (Mon–Fri)
       - historical mode: 09:15/09:16 + priors from canonical raw
-      - live_hybrid mode: priors from historical; morning/intraday from live day parquet
+      - live_hybrid mode: priors from historical; same-day bars come from /decide
       - same-day re-prepare keeps entries_today unless reset_entries=true
     """
     try:
@@ -541,11 +329,7 @@ def _session_prepare_body(body: dict[str, Any], *, t0: float | None = None):
             )
         except Exception as e:
             if not np.isfinite(CACHE.spot_at(dt_time(9, 16))):
-                hint = (
-                    "In live_hybrid: POST /feed/minute for 09:15/09:16 (or keep historical "
-                    "NIFTY_SPOT for that morning). In historical: update raw spot/vix or "
-                    "POST /cache/upsert."
-                )
+                hint = "Update raw spot/vix/options or POST /cache/upsert."
                 return _err(f"auto hydrate failed: {e}. {hint}", 400, t0)
             disk_info = {
                 "source": "cache_fallback",
@@ -570,18 +354,31 @@ def _session_prepare_body(body: dict[str, Any], *, t0: float | None = None):
     reset_raw = body.get("reset_entries", False)
     reset_entries = reset_raw is True or str(reset_raw).lower() in ("1", "true", "yes")
     try:
-        feed_start_ts = pd.Timestamp.combine(trade_date, FEED_START)
+        live = is_live_hybrid()
+        hydrate_ts = pd.Timestamp.combine(trade_date, FEED_START if live else ENTRY_START)
         prep = STATE.prepare_day(
             trade_date,
             expiry=str(expiry),
             priors=priors,
             cache=CACHE,
-            hydrate_up_to=feed_start_ts,
+            hydrate_up_to=hydrate_ts,
             reset_entries=reset_entries,
         )
+        _LAST_CLOSED.clear()
+        _LAST_ENTER.clear()
+        live_inputs = None
+        if live:
+            from upstox_price import PRICE
+
+            if reset_entries:
+                LIVE_TAPE.clear_state(trade_date)
+            LIVE_TAPE.load_day(trade_date)
+            live_features.start_day(STATE)
+            _restore_state(trade_date)
+            live_inputs = {"prior_eod_strikes": live_features.warm_prior_eod(STATE), "upstox": PRICE.status()}
     except Exception as e:
         return _err(str(e), 400, t0)
-    if not np.isfinite(STATE.spot_0916):
+    if not live and not np.isfinite(STATE.spot_0916):
         return _err(
             "spot@09:16 still missing after prepare — ensure NIFTY_SPOT has that day "
             "or POST /cache/upsert with 09:16 (needed for d_spot_pct_0916 AND-gate)",
@@ -596,7 +393,8 @@ def _session_prepare_body(body: dict[str, Any], *, t0: float | None = None):
             "prediction_data_mode": get_prediction_mode(),
             "auto_from_disk": auto_from_disk,
             "disk_hydrate": disk_info,
-            "live_day": live_day_status(trade_date) if is_live_hybrid() else None,
+            "stored_minutes": LIVE_TAPE.status() if live else None,
+            "live_inputs": live_inputs,
             "oot_week": STORE.active.monday if STORE.active else None,
             "prediction_window": pred_win,
             "entries_today": entries["entries_today"],
@@ -643,393 +441,388 @@ def session_status():
             "models_loaded": STORE.loaded,
             "oot_week": STORE.active.monday if STORE.active else None,
             "day_feats": STATE.day_feats,
+            "stored_minutes": LIVE_TAPE.status() if is_live_hybrid() else None,
         }
     )
 
 
-def _ingest_snapshot(body: dict[str, Any], *, require_prepared: bool = False) -> pd.Timestamp:
-    """Live path: only realtime bar fields. Anchors/history come from CACHE."""
-    ts = _require_expiry_and_time(body)
-    expiry = str(body["expiry"])
-    td = ts.date()
-    if require_prepared:
-        _require_session_prepared(td)
-        STATE.expiry = expiry
-    elif STATE.trade_date is None or not STATE.prepared or STATE.trade_date != td:
-        feed_start_ts = pd.Timestamp.combine(td, FEED_START)
-        STATE.prepare_day(
-            td,
-            expiry=expiry,
-            priors={},
-            cache=CACHE,
-            hydrate_up_to=feed_start_ts,
-        )
-        if not np.isfinite(STATE.spot_0916):
-            raise ValueError(
-                "spot@09:16 missing in cache — POST /session/prepare first "
-                "(or /cache/upsert with 09:15/09:16)"
-            )
-    else:
-        STATE.expiry = expiry
+_DECIDE_LOCK = threading.Lock()
+_ENTRY_KEYS = ("side", "strike", "entry_premium")
+# last closed trade, so a repeated request for it does not reopen it
+_LAST_CLOSED: dict[str, Any] = {}
+# last enter response, so a retried entry minute returns the same answer
+_LAST_ENTER: dict[str, Any] = {}
 
-    spot = body.get("spot_close")
-    if spot is None:
-        raise KeyError("spot_close required")
-    wings = body.get("wings") or []
-    if wings and any(
-        w.get("iv") is None or w.get("greek_source") is None
-        for w in wings
-        if isinstance(w, dict)
-    ):
-        # Enrich before gap-fill so fixed-strike wing history can use decide strikes.
-        wings = _enrich_wings_greeks(
-            wings, {**body, "datetime": str(ts), "spot_close": float(spot)}
-        )
-        body["wings"] = wings
 
-    # Historical / restart gap-fill: replay spot+VIX (+ PROCESSED wings) for
-    # minutes before this decide bar so onthefly lags/path match a continuous
-    # /feed/minute stream. Anchor to the wings actually sent; do not invent
-    # a nearest strike for a wing missing from this input.
+def _minute_ts(value: Any) -> pd.Timestamp:
+    ts = pd.Timestamp(value)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert("Asia/Kolkata").tz_localize(None)
+    return ts.floor("min")
+
+
+def _num(row: dict[str, Any], key: str) -> float:
     try:
-        from intraday_hydrate import hydrate_state_gap_to
+        v = float(row[key])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"{key} required") from None
+    if not np.isfinite(v) or v <= 0:
+        raise ValueError(f"{key} must be a positive number")
+    return v
 
-        hydrate_state_gap_to(
-            STATE,
-            until_ts=ts,
-            expiry=expiry,
-            include_wings=True,
-            anchor_wings=wings if wings else None,
-        )
+
+def _side(row: dict[str, Any]) -> str:
+    side = str(row.get("side") or "").upper()
+    if side not in ("CE", "PE"):
+        raise ValueError("side must be CE or PE")
+    return side
+
+
+def _wing_of(spot: float, side: str, strike: float) -> int:
+    step = float(STRATEGY["strike_step"])
+    diff = strike - atm_strike(spot)
+    return int(round((diff if side == "CE" else -diff) / step))
+
+
+def _parse_wings(body: dict[str, Any], spot: float) -> list[dict[str, Any]]:
+    raw = body.get("wings")
+    if not isinstance(raw, list):
+        raise ValueError("wings list required (CE/PE wings 0-10)")
+    out = []
+    for w in raw:
+        if not isinstance(w, dict):
+            raise ValueError("each wing must be an object")
+        side, strike = _side(w), _num(w, "strike")
+        wing_k = int(w["wing_k"]) if w.get("wing_k") is not None else _wing_of(spot, side, strike)
+        out.append({"side": side, "wing_k": wing_k, "strike": strike, "option_close": _num(w, "option_close")})
+    return out
+
+
+def _parse_entry(raw: Any) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("entry must be an object")
+    return {"side": _side(raw), "strike": _num(raw, "strike"), "entry_premium": _num(raw, "entry_premium")}
+
+
+def _entry_out(ot) -> dict[str, Any]:
+    return {"side": ot.side, "strike": float(ot.strike), "entry_premium": float(ot.entry_premium)}
+
+
+def _same_entry(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return (
+        a["side"] == b["side"]
+        and abs(float(a["strike"]) - float(b["strike"])) < 1e-6
+        and abs(float(a["entry_premium"]) - float(b["entry_premium"])) < 1e-6
+    )
+
+
+def _save_state() -> None:
+    if not is_live_hybrid():
+        return
+    LIVE_TAPE.save_state(
+        {
+            "entries_today": STATE.n_entries_today,
+            "free_at": str(STATE.free_at) if STATE.free_at is not None else None,
+            "open_trade": entry_details_from_trade(STATE.open_trade) if STATE.open_trade else None,
+            "last_closed": _LAST_CLOSED or None,
+            "last_enter": _LAST_ENTER or None,
+        }
+    )
+
+
+def _restore_state(trade_date) -> None:
+    saved = LIVE_TAPE.load_state(trade_date)
+    if not saved:
+        return
+    STATE.n_entries_today = int(saved.get("entries_today") or 0)
+    if saved.get("open_trade"):
+        apply_entry_details(STATE, saved["open_trade"])
+    STATE.free_at = pd.Timestamp(saved["free_at"]) if saved.get("free_at") else None
+    _LAST_CLOSED.update(saved.get("last_closed") or {})
+    _LAST_ENTER.update(saved.get("last_enter") or {})
+
+
+def _hist_px(ts: pd.Timestamp, expiry: str, strike: float, side: str) -> float:
+    from option_greeks import lookup_processed_greeks
+
+    g = lookup_processed_greeks(datetime=ts, expiry=expiry, strike=strike, side=side)
+    return float(g["option_close_processed"]) if g else float("nan")
+
+
+def _find_entry_ts(entry: dict[str, Any], ts: pd.Timestamp, expiry: str) -> pd.Timestamp | None:
+    """Recover the entry minute of a trade the service no longer holds."""
+    day = ts.date()
+    hold = pd.Timedelta(minutes=int(STRATEGY["hold_minutes"]))
+    start = max(pd.Timestamp.combine(day, ENTRY_START), ts - hold)
+    end = min(ts, pd.Timestamp.combine(day, ENTRY_END))
+    best, best_gap = None, float("inf")
+    for t in pd.date_range(start, end, freq="min"):
+        if is_live_hybrid():
+            px = LIVE_TAPE.option_at(t, expiry, entry["strike"], entry["side"])
+        else:
+            px = _hist_px(t, expiry, entry["strike"], entry["side"])
+        if not np.isfinite(px):
+            continue
+        gap = abs(px - entry["entry_premium"])
+        if gap <= best_gap:
+            best, best_gap = t, gap
+    return best
+
+
+def _spot_at(ts: pd.Timestamp) -> float:
+    for b in reversed(STATE.spot_bars):
+        if b.ts <= ts:
+            return float(b.close)
+    bar = LIVE_TAPE.bars.get(ts) if is_live_hybrid() else None
+    return float(bar["close"]) if bar else float("nan")
+
+
+def _sync_entry(entry: dict[str, Any], ts: pd.Timestamp, expiry: str) -> None:
+    ot = STATE.open_trade
+    if ot is not None and ot.side == entry["side"] and ot.strike == entry["strike"]:
+        ot.entry_premium = entry["entry_premium"]
+        return
+    entry_ts = _find_entry_ts(entry, ts, expiry)
+    if entry_ts is None:
+        raise ValueError("entry does not match any trade opened today")
+    entry_spot = _spot_at(entry_ts)
+    if not np.isfinite(entry_spot):
+        raise ValueError(f"no spot stored for entry minute {entry_ts}")
+    STATE.n_entries_today = max(STATE.n_entries_today, 1)
+    STATE.free_at = None
+    STATE.open_trade = OpenTrade(
+        side=entry["side"],
+        wing_k=_wing_of(entry_spot, entry["side"], entry["strike"]),
+        strike=entry["strike"],
+        expiry=expiry,
+        entry_ts=entry_ts,
+        entry_premium=entry["entry_premium"],
+        entry_spot=entry_spot,
+        entry_i=STATE.n_entries_today,
+    )
+    _save_state()
+
+
+def _open_mark(ot, ts: pd.Timestamp, wings: list[dict[str, Any]]) -> float:
+    """Current price of the entered strike: from wings, else Upstox (live) or PROCESSED."""
+    for w in wings:
+        if w["side"] == ot.side and w["strike"] == ot.strike:
+            return w["option_close"]
+    if is_live_hybrid():
+        from upstox_price import PRICE
+
+        px = PRICE.price(ot.expiry, ot.strike, ot.side, ts)
+    else:
+        px = _hist_px(ts, ot.expiry, ot.strike, ot.side)
+    if not (np.isfinite(px) and px > 0):
+        raise ValueError(f"no current price for entered {ot.side} {ot.strike:g} at {ts}")
+    return float(px)
+
+
+def _hist_ingest(ts: pd.Timestamp, expiry: str, spot: float, hi: float, lo: float, vix, wings) -> None:
+    from intraday_hydrate import hydrate_state_gap_to
+
+    try:
+        hydrate_state_gap_to(STATE, until_ts=ts, expiry=expiry, include_wings=bool(wings), anchor_wings=wings or None)
     except Exception:
         pass
-
-    STATE.update_spot_vix(
-        ts,
-        spot_close=float(spot),
-        spot_high=body.get("spot_high"),
-        spot_low=body.get("spot_low"),
-        vix_close=body.get("vix_close"),
-    )
+    if not STATE.spot_bars or STATE.spot_bars[-1].ts < ts:
+        STATE.update_spot_vix(ts, spot_close=spot, spot_high=hi, spot_low=lo, vix_close=vix)
     if wings:
         STATE.update_wings(ts, wings)
-    # also keep cache current with live bar (optional continuity)
-    CACHE.set_day(td, expiry=expiry)
-    CACHE.upsert_bars(
-        [
-            {
-                "datetime": str(ts),
-                "spot_close": float(spot),
-                "spot_high": body.get("spot_high"),
-                "spot_low": body.get("spot_low"),
-                "vix_close": body.get("vix_close"),
-                "wings": wings,
-            }
-        ]
+
+
+def _candidates(spot: float, price) -> list[dict[str, Any]]:
+    """Exact ATM±k strikes that have a price."""
+    cands = []
+    for side in ("CE", "PE"):
+        for k in STRATEGY["input_wings"]:
+            strike = float(wing_strike(spot, side, k))
+            px = price(side, strike)
+            if px is not None and np.isfinite(px):
+                cands.append({"side": side, "wing_k": int(k), "strike": strike, "option_close": px})
+    return cands
+
+
+def _live_entry(ts: pd.Timestamp, expiry: str, spot: float) -> dict[str, Any]:
+    """Score the previous minute's signal and fill on this minute, as the backtest does."""
+    sig = ts - pd.Timedelta(minutes=1)
+    if sig.time() < ENTRY_START:
+        return {"action": "no_entry", "reason": "warmup"}
+    bar = LIVE_TAPE.bars.get(sig)
+    if bar is None:
+        return {"action": "no_entry", "reason": "missing_signal_minute"}
+    cands = _candidates(bar["close"], lambda side, strike: LIVE_TAPE.option_at(sig, expiry, strike, side))
+    if not cands:
+        return {"action": "no_entry", "reason": "no_exact_wings"}
+    live_features.sync_spot(STATE, sig)
+    if not np.isfinite(STATE.spot_0916):
+        return {"action": "no_entry", "reason": "missing_spot_0916"}
+    rows = live_features.build_features(STATE, sig, expiry, cands)
+    return evaluate_entry(
+        STATE, STORE, now=ts, scored_rows=rows,
+        fill=lambda side, strike: (live_features.price_at(ts, expiry, strike, side), spot),
     )
-    return ts
 
 
-@app.post("/session/tick")
-def session_tick():
-    """Ingest one minute (from 09:45+) without deciding."""
-    t0 = time.perf_counter()
-    body = request.get_json(force=True, silent=True) or {}
+def _entry_decision(ts: pd.Timestamp, expiry: str, spot: float, wings: list[dict[str, Any]], bar) -> dict[str, Any]:
+    blocked = STATE.n_entries_today >= int(STRATEGY["max_entries_per_day"]) or (
+        STATE.free_at is not None and ts < pd.Timestamp(STATE.free_at)
+    )
+    if blocked:
+        return evaluate_entry(STATE, STORE, now=ts, scored_rows=[])
+    if is_live_hybrid():
+        return _live_entry(ts, expiry, spot)
+    marks = {(w["side"], w["strike"]): w["option_close"] for w in wings}
+    cands = _candidates(spot, lambda side, strike: marks.get((side, strike)))
+    if not cands:
+        return {"action": "no_entry", "reason": "no_exact_wings"}
+    from option_greeks import enrich_wings_with_greeks
+
+    cands = enrich_wings_with_greeks(cands, datetime=ts, expiry=expiry, spot_close=spot, prefer_processed=True)
+    _hist_ingest(ts, expiry, spot, *bar, cands)
+    rows = build_candidate_features(STATE, ts, expiry=expiry, input_wings=cands)
     try:
-        ts = _ingest_snapshot(body)
-    except Exception as e:
-        return _err(str(e), 400, t0)
-    return _ok({"ok": True, "datetime": str(ts), "session": STATE.snapshot_status()}, t0=t0)
+        joined = load_joined_feature_rows(ts, wings=cands, expiry=expiry)
+    except Exception:
+        joined = None
+    if joined and rows:
+        rows = align_onthefly_to_joined(rows, joined)
+    return evaluate_entry(STATE, STORE, now=ts, scored_rows=rows)
 
 
-@app.post("/feed/minute")
-def feed_minute():
-    """
-    Hit every minute to archive live market data (no model / no decide).
-
-    Required body:
-      datetime (or timestamp), expiry, spot_close, vix_close,
-      wings[] — available CE/PE wing_k 0..10 raw-style (option_close; no IV/greeks; oi/volume optional).
-      A wing missing from the input is stored as missing; it is not replaced by a nearest strike.
-
-    Optional: spot_high, spot_low, update_session=true (also push into STATE for /decide)
-
-    Stored in-memory + appended to:
-      data/live_feed/v1/nifty/one_leg_andgate_minute/{trade_date}.jsonl
-    Also mirrored into DayCache.
-    """
-    t0 = time.perf_counter()
-    body = request.get_json(force=True, silent=True) or {}
-    try:
-        raw_ts = body.get("datetime") or body.get("timestamp") or body.get("time")
-        if not raw_ts:
-            raise KeyError("datetime required (e.g. '2026-11-04 10:00:00')")
-        if not body.get("expiry"):
-            raise KeyError("expiry required")
-        if body.get("spot_close") is None:
-            raise KeyError("spot_close required")
-        if body.get("vix_close") is None:
-            raise KeyError("vix_close required")
-        wings = _require_ce_pe_wings(body)
-        info = MINUTE_STORE.store(
-            datetime=raw_ts,
-            expiry=str(body["expiry"]),
-            spot_close=float(body["spot_close"]),
-            vix_close=float(body["vix_close"]),
-            wings=wings,
-            spot_high=body.get("spot_high"),
-            spot_low=body.get("spot_low"),
-            cache=CACHE,
-        )
-        update_session = body.get("update_session", True)
-        do_session = update_session is True or str(update_session).lower() in ("1", "true", "yes")
-        session_note = None
-        if do_session:
-            # Best-effort: keep live rings warm if session already prepared for this day
-            try:
-                ts = pd.Timestamp(raw_ts).floor("min")
-                td = ts.date()
-                if STATE.prepared and STATE.trade_date == td:
-                    STATE.expiry = str(body["expiry"])
-                    STATE.update_spot_vix(
-                        ts,
-                        spot_close=float(body["spot_close"]),
-                        spot_high=body.get("spot_high"),
-                        spot_low=body.get("spot_low"),
-                        vix_close=body.get("vix_close"),
-                    )
-                    STATE.update_wings(ts, wings)
-                    session_note = "session_updated"
-                else:
-                    session_note = "session_not_prepared_skip_STATE"
-            except Exception as e:
-                session_note = f"session_update_error: {e}"
-        info["session_note"] = session_note
-        info["feed"] = MINUTE_STORE.status()
-    except Exception as e:
-        return _err(str(e), 400, t0)
-    return _ok(info, t0=t0)
-
-
-@app.get("/feed/status")
-def feed_status():
-    return _ok({"ok": True, "feed": MINUTE_STORE.status()})
-
-
-@app.get("/feed/minute")
-def feed_minute_get():
-    """Fetch one stored minute: ?datetime=2026-11-04 10:00:00"""
-    t0 = time.perf_counter()
-    raw = request.args.get("datetime") or request.args.get("timestamp")
-    if not raw:
-        return _err("query param datetime required", 400, t0)
-    rec = MINUTE_STORE.get(raw)
-    if rec is None:
-        return _err(f"no in-memory minute for {raw}", 404, t0)
-    return _ok({"ok": True, "minute": rec}, t0=t0)
-
-
-@app.post("/features/preview")
-def features_preview():
-    t0 = time.perf_counter()
-    body = request.get_json(force=True, silent=True) or {}
-    try:
-        ts = _ingest_snapshot(body)
-        rows = build_candidate_features(
-            STATE,
-            ts,
-            expiry=body.get("expiry") or STATE.expiry,
-            input_wings=body.get("wings") or [],
-        )
-    except Exception as e:
-        return _err(str(e), 400, t0)
-    slim = [
-        {
-            "side": r["side"],
-            "wing_k": r["wing_k"],
-            "strike": r["strike"],
-            "option_close": r["option_close"],
-            "d_spot_pct_0916": r.get("d_spot_pct_0916"),
-            "vix_close": r.get("vix_close"),
-            "path_eff": r.get("path_eff"),
-            "credit_pct_spot": r.get("credit_pct_spot"),
-            "tte_days": r.get("tte_days"),
-            "day_of_week": r.get("day_of_week"),
-        }
-        for r in rows
-    ]
-    return _ok({"ok": True, "datetime": str(ts), "n": len(slim), "candidates": slim}, t0=t0)
+def _light(ts: pd.Timestamp, res: dict[str, Any]) -> dict[str, Any]:
+    action = res.get("action")
+    out: dict[str, Any] = {
+        "ok": True,
+        "datetime": str(ts),
+        "action": action,
+        "reason": res.get("exit_reason") or res.get("reason") or action,
+    }
+    details = res.get("entry_details") or {}
+    if action == "enter":
+        out["wing_k"] = details.get("wing_k")
+        out["entry"] = {k: details.get(k) for k in _ENTRY_KEYS}
+        out["pred"] = res.get("pred")
+        out["d_spot_pct_0916"] = res.get("d_spot_pct_0916")
+    elif action in ("hold", "exit"):
+        ret = res.get("premium_return_pct")
+        if ret is not None and np.isfinite(ret):
+            out["return_pct"] = round(float(ret), 4)
+        if res.get("held_minutes") is not None:
+            out["held_minutes"] = res["held_minutes"]
+        if action == "hold" and details.get("entry_ts"):
+            hold = pd.Timedelta(minutes=int(STRATEGY["hold_minutes"]))
+            out["exit_at"] = str(pd.Timestamp(details["entry_ts"]) + hold)
+        if action == "exit":
+            out["exit_premium"] = res.get("exit_premium")
+            out["entry"] = {k: details.get(k) for k in _ENTRY_KEYS}
+    elif res.get("free_at"):
+        out["free_at"] = res["free_at"]
+    return out
 
 
 @app.post("/decide")
 def decide_route():
     """
-    Hot path: ingest bar → features → enter/exit/hold.
+    Call every minute 09:15-14:15. Each call stores the minute for rolling features.
 
-    Mandatory:
-      - POST /models/load
-      - POST /session/prepare for the same trade_date
-      - expiry + datetime in [09:45, 14:00]
+    Input:
+      {"datetime", "expiry", "spot_close", "spot_high", "spot_low", "vix_close",
+       "wings": [{"side", "wing_k", "strike", "option_close"}, ...],
+       "entry": {"side", "strike", "entry_premium"}}   # only while in a trade
 
-    Entry: available CE/PE wings 0..10 raw-style (option_close; oi/volume optional; API fills IV/greeks).
-    A wing absent from the input is not scored and is not replaced by a nearest strike.
-    If the model does not enter, result.action is no_entry (not hold) with a reason.
-    Exit: entry_details + only the entered wing (or mark_option_close).
+    Send CE/PE wings 0-10 on every call. If the entered strike is not among them,
+    its current price comes from Upstox.
+
+    Live entry fills 09:46-14:00 on the previous minute's signal (09:45-13:59);
+    exit is checked every minute until 14:15.
     """
-    t0 = time.perf_counter()
-    body = request.get_json(force=True, silent=True) or {}
-    try:
-        _require_models_loaded()
-        ts_check = _require_expiry_and_time(body)
-        STORE.assert_trade_date_in_window(ts_check.date())
-        _require_session_prepared(ts_check.date())
-    except Exception as e:
-        return _err(str(e), 400, t0)
-
-    mode = str(body.get("mode", "auto")).lower()
-    entry_details = body.get("entry_details") or body.get("entry")
-    if mode == "exit" and not entry_details:
-        return _err(
-            "exit requires entry_details from a prior enter response "
-            "(side, wing_k, strike, expiry, entry_ts, entry_premium, entry_spot)",
-            400,
-            t0,
-        )
-
-    # Entry (and auto without entry_details) scores the wings present in the input.
-    needs_full_wings = mode == "entry" or (mode == "auto" and not entry_details)
-    if needs_full_wings:
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        return _err("JSON body required")
+    with _DECIDE_LOCK:
         try:
-            body["wings"] = _require_ce_pe_wings(body)
+            _require_models_loaded()
+            if not body.get("datetime"):
+                return _err("datetime required")
+            ts = _minute_ts(body["datetime"])
+            if not (FEED_START <= ts.time() <= FEED_END):
+                return _err(f"datetime {ts.strftime('%H:%M')} outside 09:15-14:15")
+            STORE.assert_trade_date_in_window(ts.date())
+            _require_session_prepared(ts.date())
+            expiry = str(pd.Timestamp(body.get("expiry") or STATE.expiry).date())
+            spot = _num(body, "spot_close")
+            live = is_live_hybrid()
+            vix = _num(body, "vix_close") if live else body.get("vix_close")
+            hi = _num(body, "spot_high") if body.get("spot_high") is not None else spot
+            lo = _num(body, "spot_low") if body.get("spot_low") is not None else spot
+            wings = _parse_wings(body, spot)
+            entry = _parse_entry(body.get("entry"))
         except Exception as e:
-            return _err(str(e), 400, t0)
-    elif mode == "exit" or (mode == "auto" and entry_details):
+            return _err(str(e))
+
+        STATE.expiry = expiry
+        if live:
+            legs = [(w["strike"], w["side"], w["option_close"]) for w in wings]
+            LIVE_TAPE.record(ts, expiry, spot_close=spot, spot_high=hi, spot_low=lo, vix_close=vix, legs=legs)
+            scoring = entry is None and STATE.open_trade is None and ENTRY_START < ts.time() <= ENTRY_END
+            if not scoring:
+                live_features.sync_spot(STATE, ts)
+        elif entry is not None or STATE.open_trade is not None or not (ENTRY_START <= ts.time() <= ENTRY_END):
+            _hist_ingest(ts, expiry, spot, hi, lo, vix, None)
+
         try:
-            body["wings"] = _require_exit_wing(body, entry_details)
+            if entry is not None:
+                if STATE.open_trade is None and _LAST_CLOSED and _same_entry(_LAST_CLOSED["entry"], entry):
+                    return _ok(_LAST_CLOSED["response"])
+                _sync_entry(entry, ts, expiry)
+
+            ot = STATE.open_trade
+            if ot is not None:
+                if entry is None and ts == pd.Timestamp(ot.entry_ts) and _LAST_ENTER.get("datetime") == str(ts):
+                    return _ok(_LAST_ENTER)
+                if ts <= pd.Timestamp(ot.entry_ts):
+                    res = {"action": "hold", "reason": "stored", "entry_details": entry_details_from_trade(ot)}
+                else:
+                    px = _open_mark(ot, ts, wings)
+                    closed = _entry_out(ot)
+                    res = evaluate_exit(STATE, now=ts, option_close=px, spot_close=spot)
+                    out = _light(ts, res)
+                    if res.get("action") == "exit":
+                        _LAST_CLOSED.clear()
+                        _LAST_CLOSED.update({"entry": closed, "response": out})
+                        _save_state()
+                    return _ok(out)
+            elif ts.time() < ENTRY_START:
+                res = {"action": "no_entry", "reason": "warmup"}
+            elif ts.time() > ENTRY_END:
+                res = {"action": "no_entry", "reason": "stored"}
+            else:
+                res = _entry_decision(ts, expiry, spot, wings, (hi, lo, vix))
+                if not live and (not STATE.spot_bars or STATE.spot_bars[-1].ts < ts):
+                    _hist_ingest(ts, expiry, spot, hi, lo, vix, None)
+                if res.get("action") == "enter":
+                    out = _light(ts, res)
+                    _LAST_CLOSED.clear()
+                    _LAST_ENTER.clear()
+                    _LAST_ENTER.update(out)
+                    _save_state()
+                    return _ok(out)
+        except ValueError as e:
+            return _err(str(e))
         except Exception as e:
-            return _err(str(e), 400, t0)
-
-    feature_source = "live"
-    joined_blocked = False
-    try:
-        ts = _ingest_snapshot(body, require_prepared=True)
-        # Always on-the-fly features (historical + live). Joined only if override env set.
-        use_joined = body.get("use_joined_features", False)
-        want_joined = use_joined is True or str(use_joined).lower() in ("1", "true", "yes")
-        rows = None
-        if want_joined and needs_full_wings and allow_joined_features(body_flag=True):
-            rows = load_joined_feature_rows(
-                ts,
-                wings=body.get("wings") or [],
-                expiry=str(body.get("expiry") or STATE.expiry),
-            )
-            if rows:
-                feature_source = "joined_cache"
-        elif want_joined:
-            joined_blocked = True
-        if not rows:
-            rows = build_candidate_features(
-                STATE,
-                ts,
-                expiry=body.get("expiry") or STATE.expiry,
-                input_wings=body.get("wings") or [],
-            )
-            feature_source = "live_hybrid" if is_live_hybrid() else "onthefly"
-            # Historical: align NaN/wing set to joined training rows when present so
-            # andgate matches BT (live_hybrid keeps full onthefly).
-            if (
-                needs_full_wings
-                and not is_live_hybrid()
-                and rows
-            ):
-                try:
-                    joined_ref = load_joined_feature_rows(
-                        ts,
-                        wings=body.get("wings") or [],
-                        expiry=str(body.get("expiry") or STATE.expiry),
-                    )
-                except Exception:
-                    joined_ref = None
-                if joined_ref:
-                    rows = align_onthefly_to_joined(rows, joined_ref)
-                    feature_source = "onthefly_aligned_joined"
-    except Exception as e:
-        return _err(str(e), 400, t0)
-
-    try:
-        if mode == "exit":
-            apply_entry_details(STATE, entry_details)
-            # Prefer explicit client mark (body), then request wing, then feature rows.
-            # Feature-row option_close can be stale from the entry bar if hist lags.
-            px = body.get("mark_option_close")
-            if px is None and body.get("wings"):
-                px = body["wings"][0].get("option_close")
-            if px is None and STATE.open_trade is not None:
-                for r in rows:
-                    if (
-                        str(r["side"]).upper() == STATE.open_trade.side
-                        and int(r["wing_k"]) == STATE.open_trade.wing_k
-                    ):
-                        px = r.get("option_close")
-                        break
-            if px is None:
-                return _err(
-                    "exit: mark_option_close required, or wings[] with entered leg option_close",
-                    400,
-                    t0,
-                )
-            result = evaluate_exit(
-                STATE,
-                now=ts,
-                option_close=float(px),
-                spot_close=float(body.get("spot_close", STATE.latest_spot())),
-            )
-        elif mode == "entry":
-            result = evaluate_entry(STATE, STORE, now=ts, scored_rows=rows)
-        else:
-            result = decide(
-                STATE,
-                STORE,
-                now=ts,
-                feature_rows=rows,
-                mark_option_close=body.get("mark_option_close"),
-                spot_close=body.get("spot_close"),
-                entry_details=entry_details,
-                mode=mode,
-            )
-    except KeyError as e:
-        return _err(str(e), 400, t0)
-    except Exception as e:
-        return _err(f"decide failed: {e}", 500, t0)
-
-    entries = STATE.entries_status()
-    out = {
-        "ok": True,
-        "datetime": str(ts),
-        "mode": mode,
-        "prediction_data_mode": get_prediction_mode(),
-        "oot_week": STORE.active_week(),
-        "train_end": STORE.meta.get("train_end"),
-        "oot_start": STORE.meta.get("oot_start"),
-        "feature_source": feature_source,
-        "joined_features_blocked": joined_blocked,
-        "entries_today": entries["entries_today"],
-        "max_entries_per_day": entries["max_entries_per_day"],
-        "entries_remaining": entries["entries_remaining"],
-        "result": result,
-        "session": STATE.snapshot_status(),
-    }
-    # surface entry_details at top-level for easy client consumption
-    if isinstance(result, dict) and result.get("entry_details") is not None:
-        out["entry_details"] = result["entry_details"]
-    return _ok(out, t0=t0)
+            return _err(f"decide failed: {e}", 500)
+        return _ok(_light(ts, res))
 
 
 @app.post("/trade/force_flat")
 def trade_force_flat():
-    t0 = time.perf_counter()
     STATE.open_trade = None
-    return _ok({"ok": True, "session": STATE.snapshot_status()}, t0=t0)
+    _save_state()
+    return _ok({"ok": True, "session": STATE.snapshot_status()})
 
 
 @app.get("/data/source")

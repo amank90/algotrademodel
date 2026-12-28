@@ -229,6 +229,7 @@ def evaluate_entry(
     now: pd.Timestamp,
     scored_rows: list[dict[str, Any]],
     monday: str | None = None,
+    fill=None,
 ) -> dict[str, Any]:
     if not store.loaded:
         raise RuntimeError("models not loaded; POST /models/load with model_upload=true first")
@@ -301,6 +302,11 @@ def evaluate_entry(
             "max_entries_per_day": max_e,
             "entries_remaining": 0,
         }
+    entry_px, entry_spot = float(best["option_close"]), float(state.latest_spot())
+    if fill is not None:
+        entry_px, entry_spot = fill(str(best["side"]).upper(), float(best["strike"]))
+        if not (np.isfinite(entry_px) and entry_px > 0):
+            return {"action": "no_entry", "reason": "no_fill_price"}
     state.n_entries_today = entry_i
     state.open_trade = OpenTrade(
         side=str(best["side"]).upper(),
@@ -308,8 +314,8 @@ def evaluate_entry(
         strike=float(best["strike"]),
         expiry=str(best.get("ExpiryDate") or state.expiry),
         entry_ts=pd.Timestamp(now),
-        entry_premium=float(best["option_close"]),
-        entry_spot=float(state.latest_spot()),
+        entry_premium=float(entry_px),
+        entry_spot=float(entry_spot),
         entry_i=entry_i,
     )
     ed = entry_details_from_trade(state.open_trade)

@@ -5,16 +5,16 @@ Executes the code cells of a (patched) copy of
 `training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb` in one
 namespace, the same way a kernel would, with cwd = repo root.
 
-The entry-90m training cell is skipped by default: the API serves entry y120 +
-path y_exit only. Pass --include-90m to train it as the notebook does.
+The entry-90m training cell runs only with --include-90m (train_models_backlog
+always passes it, so the backlog trains all three models).
 
-Before any training cell runs, CFG120 / CFGPATH model dirs are checked against
---expect-entry-dir / --expect-path-dir so a stale notebook cannot write into
-other model trees.
+Before any training cell runs, CFG90 / CFG120 / CFGPATH model dirs are checked
+against --expect-entry90-dir / --expect-entry-dir / --expect-path-dir so a stale
+notebook cannot write into other model trees.
 
 Usage:
-  python notebook_train_runner.py --notebook patched.ipynb --cwd /repo \
-      --expect-entry-dir ... --expect-path-dir ...
+  python notebook_train_runner.py --notebook patched.ipynb --cwd /repo --include-90m \
+      --expect-entry90-dir ... --expect-entry-dir ... --expect-path-dir ...
 
 Exit codes: 0 ok, 1 cell failed / misconfigured.
 """
@@ -90,8 +90,13 @@ def _ensure_display_module() -> None:
         sys.modules["IPython.display"] = disp
 
 
-def _check_model_dirs(ns: dict, expect_entry: Path | None, expect_path: Path | None) -> None:
-    for name, want in (("CFG120", expect_entry), ("CFGPATH", expect_path)):
+def _check_model_dirs(
+    ns: dict,
+    expect_entry90: Path | None,
+    expect_entry: Path | None,
+    expect_path: Path | None,
+) -> None:
+    for name, want in (("CFG90", expect_entry90), ("CFG120", expect_entry), ("CFGPATH", expect_path)):
         if want is None:
             continue
         cfg = ns.get(name)
@@ -107,6 +112,7 @@ def run_notebook_cells(
     *,
     cwd: Path,
     include_90m: bool = False,
+    expect_entry90_dir: Path | None = None,
     expect_entry_dir: Path | None = None,
     expect_path_dir: Path | None = None,
 ) -> dict:
@@ -122,11 +128,11 @@ def run_notebook_cells(
     ran: list[dict] = []
     for idx, role, src in cells:
         if role == "train_90m" and not include_90m:
-            print(f"[runner] cell {idx} ({role}) skipped — API uses entry y120 + path only", flush=True)
+            print(f"[runner] cell {idx} ({role}) skipped — pass --include-90m to train it", flush=True)
             ran.append({"cell": idx, "role": role, "skipped": True})
             continue
         if role.startswith("train_"):
-            _check_model_dirs(ns, expect_entry_dir, expect_path_dir)
+            _check_model_dirs(ns, expect_entry90_dir, expect_entry_dir, expect_path_dir)
         print(f"[runner] cell {idx} ({role}) start", flush=True)
         t0 = time.time()
         code = compile(_strip_magics(src), f"<{nb_path.name} cell {idx}:{role}>", "exec")
@@ -142,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--notebook", type=Path, required=True)
     ap.add_argument("--cwd", type=Path, required=True, help="Working dir (repo root)")
     ap.add_argument("--include-90m", action="store_true", help="Also train the entry y90 model")
+    ap.add_argument("--expect-entry90-dir", type=Path, default=None)
     ap.add_argument("--expect-entry-dir", type=Path, default=None)
     ap.add_argument("--expect-path-dir", type=Path, default=None)
     ap.add_argument("--result-json", type=Path, default=None)
@@ -152,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             args.notebook,
             cwd=args.cwd,
             include_90m=bool(args.include_90m),
+            expect_entry90_dir=args.expect_entry90_dir,
             expect_entry_dir=args.expect_entry_dir,
             expect_path_dir=args.expect_path_dir,
         )

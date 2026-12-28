@@ -69,7 +69,8 @@ def _vix_at(state: SessionState, ts: pd.Timestamp, lag_min: int) -> float:
 
 def atm_strike(spot: float, step: float | None = None) -> float:
     step = float(STRATEGY["strike_step"] if step is None else step)
-    return float(round(spot / step) * step)
+    # Ties go to the lower strike, as in target labeling.
+    return float(np.ceil(float(spot) / step - 0.5) * step)
 
 
 def wing_strike(spot: float, side: str, wing_k: int, step: float | None = None) -> float:

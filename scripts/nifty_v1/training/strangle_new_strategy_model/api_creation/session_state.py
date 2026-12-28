@@ -26,6 +26,8 @@ class OpenStrangle:
     entry_i: int = 0
     p120: float = 0.0
     thr_applied: float = 0.0
+    p90: float | None = None
+    score_min: float | None = None
     soft_exit_at: str | None = None  # path exit datetime when p_path failed
     soft_exit_reason: str | None = None
     last_p_path: float | None = None
@@ -113,6 +115,8 @@ class SessionState:
         lo = float(spot_low) if spot_low is not None else float(spot_close)
         self.spot_ring.append((ts, float(spot_close), hi, lo))
         self.last_spot = float(spot_close)
+        if ts.time() == dt_time(9, 16) and np.isfinite(float(spot_close)):
+            self.spot_0916 = float(spot_close)
         if vix_close is not None and np.isfinite(float(vix_close)):
             self.vix_ring.append((ts, float(vix_close)))
         if pe_close is not None and np.isfinite(float(pe_close)):
@@ -153,6 +157,8 @@ class SessionState:
             "entry_spot": t.entry_spot,
             "entry_i": t.entry_i,
             "p120": t.p120,
+            "p90": t.p90,
+            "score_min": t.score_min,
             "thr_applied": t.thr_applied,
             "soft_exit_at": t.soft_exit_at,
             "soft_exit_reason": t.soft_exit_reason,

@@ -58,6 +58,7 @@ def append_minute(
     spot_high: float | None = None,
     spot_low: float | None = None,
     candidates: list[dict[str, Any]] | None = None,
+    options: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     ts = pd.Timestamp(datetime).floor("min")
     td = ts.date()
@@ -139,9 +140,21 @@ def append_minute(
                 )
             except Exception:
                 continue
+        for o in options or []:
+            rows.append(
+                {
+                    "Datetime": ts,
+                    "ExpiryDate": exp,
+                    "StrikePrice": float(o["strike"]),
+                    "CE_PE": str(o["side"]).upper(),
+                    "Option_Close": float(o["option_close"]),
+                    "Spot_Close": float(spot_close),
+                }
+            )
         if rows:
             # Keep every quoted strike at this minute. A missing wing is not filled.
-            _upsert(opt_fp, pd.DataFrame(rows), ["Datetime", "ExpiryDate", "StrikePrice", "CE_PE"])
+            keys = ["Datetime", "ExpiryDate", "StrikePrice", "CE_PE"]
+            _upsert(opt_fp, pd.DataFrame(rows).drop_duplicates(keys, keep="last"), keys)
     return {
         "ok": True,
         "trade_date": str(td),
@@ -150,6 +163,32 @@ def append_minute(
         "vix_day": str(vix_fp),
         "options_day": str(opt_fp),
     }
+
+
+def day_paths(trade_date) -> dict[str, Path]:
+    td = pd.Timestamp(trade_date).date()
+    root = Path(LIVE_PARQUET_DIR)
+    d = td.isoformat()
+    return {
+        "spot": root / "spot" / "days" / f"{d}.parquet",
+        "vix": root / "vix" / "days" / f"{d}.parquet",
+        "options": root / "options" / str(td.year) / "days" / f"{d}.parquet",
+    }
+
+
+def stored_days() -> list[pd.Timestamp]:
+    folder = Path(LIVE_PARQUET_DIR) / "spot" / "days"
+    if not folder.is_dir():
+        return []
+    return sorted(pd.Timestamp(fp.stem) for fp in folder.glob("*.parquet"))
+
+
+def read_day(trade_date) -> dict[str, pd.DataFrame]:
+    out = {}
+    with _lock:
+        for k, fp in day_paths(trade_date).items():
+            out[k] = pd.read_parquet(fp) if fp.is_file() else pd.DataFrame()
+    return out
 
 
 def status() -> dict[str, Any]:

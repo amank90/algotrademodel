@@ -2,91 +2,174 @@
 <head><meta charset='utf-8'>
 <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
 <style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;}h1{font-size:18pt;}h2{font-size:14pt;}h3{font-size:12pt;}pre{font-family:Consolas,monospace;font-size:8pt;background:#f3f3f3;padding:8px;white-space:pre-wrap;word-wrap:break-word;}table{border-collapse:collapse;width:100%;margin:8px 0;}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top;}code{font-family:Consolas,monospace;}</style></head><body>
-<h1>API testing guide — short-strangle week60 + 5m SL (<code>:8089</code> / live <code>:8102</code>)</h1>
+<h1>Strangle API testing guide (<code>:8089</code> / live <code>:8102</code>)</h1>
 <p>&nbsp;</p>
-<p>Verified against strategy lock</p>
-<p><code>backtest_strangle_month_adaptive_5m_sl</code> tag <b><code>b072_a070_lb60_w1234_sr5</code></b></p>
-<p>(<b>week60 thr | wings 1–4 | path exit &amp;lt;0.45 | 5m SL −4% | max 2/day | 15m cooldown</b>).</p>
+<p>Live Flask API for the locked backtest <code>backtest/backtest_strangle_3model_dyn_wing0_5m_sl.ipynb</code></p>
+<p>(tag <code>3model_prepick04_min_dyn_w0_lb60_delta0_w1234_sr5</code>). It sells a Nifty strangle on the <b>nearest</b> expiry.</p>
 <p>&nbsp;</p>
-<p><b>Live VM:</b> <code>http://34.93.14.93:8102</code></p>
-<p><b>Local Flask:</b> <code>http://127.0.0.1:8089</code></p>
-<p>Base URL for the captured examples below: <code>http://127.0.0.1:8089</code> (same paths on the live VM).</p>
-<p>Each step shows <b>Input</b> then the captured live <b>Output</b> (from <code>_api_scenario_outputs.json</code>).</p>
-<p>Re-capture: <code>python _capture_api_outputs.py</code> then <code>python _gen_api_testing_md.py</code>.</p>
-<p>Word copies: <code>python _md_to_doc.py</code> → <code>API_TESTING.docx</code> + <code>API_TESTING.doc</code>.</p>
-<p>&nbsp;</p>
-<h3>Wing wire format (raw options only)</h3>
-<p>&nbsp;</p>
-<p>Entry candidates = <b>raw option tape</b> (strikes + premiums + OI/volume).</p>
-<p>&nbsp;</p>
-<p><b>Do not pass</b> (API strips/ignores and fills itself):</p>
-<li>Greeks: <code>pe_IV</code> / <code>ce_IV</code> / vegas / gammas / <code>abs_delta_sum</code></li>
-<li>Entry signals: <code>p120</code>, <code>broke_sess_*</code>, <code>broke_roll15_*</code>, <code>mins_below_support_15</code>, <code>mins_above_resist_15</code></li>
+<h2>Server addresses</h2>
 <p>&nbsp;</p>
 <table>
 <tr>
-<th>Built-in</th>
-<th>Source</th>
+<th>Env</th>
+<th>Base URL</th>
 </tr>
 <tr>
-<td>Entry features (all ~114)</td>
-<td>On the fly from PROCESSED + spot/VIX (feature_builder.py)</td>
+<td>Live VM</td>
+<td>http://34.93.14.93:8102</td>
 </tr>
 <tr>
-<td>p120</td>
-<td>predict_entry on those live-built features</td>
-</tr>
-<tr>
-<td>Fallback</td>
-<td>Greek enrich only if tape/build fails</td>
+<td>Local Flask</td>
+<td>http://127.0.0.1:8089</td>
 </tr>
 </table>
 <p>&nbsp;</p>
-<p>Required per candidate: <code>wing_k</code>, <code>pe_strike</code>, <code>ce_strike</code>, <code>pe_close</code>, <code>ce_close</code> (+ optional OI/volume).</p>
-<p>Canonical raw body: <b><code>_postman_raw_enter.json</code></b> / <code>api_io_json/decide_raw_enter.json</code> (wings <b>1..4</b>).</p>
+<p>Health: <code>GET http://34.93.14.93:8102/health</code>. The directional buy API is on <code>http://34.93.14.93:8101</code>.</p>
+<p>Gunicorn on the VM must run with <b>1 worker</b> (<code>-w 1</code>) so load, prepare and decide share the same in-memory session.</p>
 <p>&nbsp;</p>
-<h3>Cron jobs (APScheduler — all default OFF)</h3>
+<pre>cd api_creation
+pip install -r requirements.txt
+python app.py   # local :8089</pre>
 <p>&nbsp;</p>
-<p>Timezone <b>Asia/Kolkata</b>. No HTTP trigger for the cron itself (manual train: <code>POST /train/weekly</code>). Status: <code>GET /data/source</code> → <code>eod_data</code> / <code>weekly_train</code>.</p>
+<h2>Daily timeline (IST)</h2>
+<p>&nbsp;</p>
+<p><code>POST /models/load</code> and then <code>POST /session/prepare</code> <b>must</b> be called before the first <code>/decide</code> of the day.</p>
 <p>&nbsp;</p>
 <table>
 <tr>
-<th>Job</th>
-<th>Flag(s)</th>
-<th>Default schedule</th>
-<th>Does</th>
+<th>Time</th>
+<th>What happens</th>
 </tr>
 <tr>
-<td>eod_data_refresh</td>
-<td>EOD_TARGET_WINRATE_ENABLED and/or EOD_THR_CALIBRATION_ENABLED</td>
-<td>Mon–Fri 18:30</td>
-<td>(1) Target + winrate — label latest PROCESSED day into target_variable_strangle_pnl_90_120_hourly_1515_0930_1430 (skip if TradeDate already present); rebuild strangle_wing_winrate_120m.parquet. (2) Thr calibration — week60 thr_raw → shrink/floor → append thr_week_lb60d_a070_floor075.parquet (skip if that oot_monday already calibrated); reload ThrStore.</td>
+<td>09:00 (recommended)</td>
+<td>POST /models/load for this week&#x27;s models</td>
 </tr>
 <tr>
-<td>weekly_train</td>
-<td>WEEKLY_TRAIN_ENABLED</td>
-<td>Sun 18:00</td>
-<td>Patch + execute rolling entry120+path notebook for latest OOT Monday (execute_notebook=True).</td>
+<td>09:05 (recommended)</td>
+<td>POST /session/prepare for today and the nearest expiry</td>
+</tr>
+<tr>
+<td>09:15</td>
+<td>First POST /decide. Keep calling it every minute</td>
+</tr>
+<tr>
+<td>09:15–09:44</td>
+<td>Warm-up: minutes are only stored to build rolling features</td>
+</tr>
+<tr>
+<td>09:45</td>
+<td>First possible entry</td>
+</tr>
+<tr>
+<td>09:45–13:15</td>
+<td>Entry window, checked every 15 minutes (09:45, 10:00, 10:15, …, 13:15)</td>
+</tr>
+<tr>
+<td>13:15</td>
+<td>Last possible entry</td>
+</tr>
+<tr>
+<td>While in a trade</td>
+<td>Exit is checked every 5 minutes (:00, :05, …)</td>
+</tr>
+<tr>
+<td>15:15</td>
+<td>Last /decide and last possible exit. Any open trade is closed</td>
 </tr>
 </table>
 <p>&nbsp;</p>
-<p>See <code>README.md</code> → <b>Cron jobs</b> for full paths and formulas.</p>
+<p><code>/decide</code> accepts <code>datetime</code> from <b>09:15 through 15:15</b> inclusive. Outside that range it returns HTTP 400.</p>
 <p>&nbsp;</p>
-<p>---</p>
+<h2>Strategy</h2>
 <p>&nbsp;</p>
-<h2>0) Start server</h2>
+<table>
+<tr>
+<th>Piece</th>
+<th>Value</th>
+</tr>
+<tr>
+<td>Models</td>
+<td>entry 90m (p90), entry 120m (p120), path (p_path), one set per OOT Monday</td>
+</tr>
+<tr>
+<td>Entry pick</td>
+<td>Score wings 0–4 and take the wing with the highest min(p90, p120)</td>
+</tr>
+<tr>
+<td>Entry gate</td>
+<td>Picked wing is in the week&#x27;s wing set and p120 &gt;= the week&#x27;s threshold</td>
+</tr>
+<tr>
+<td>Weekly threshold</td>
+<td>clip(0.72 + 0.70 × (raw − 0.72), 0.75, 0.90), fitted on the prior 60 days</td>
+</tr>
+<tr>
+<td>Weekly wing set</td>
+<td>Wings 1–4, or 0–4 when adding wing 0 did better over the prior 60 days</td>
+</tr>
+<tr>
+<td>Trend filters</td>
+<td>No session break, no 15m range break, sr_mins_15 &lt;= 5</td>
+</tr>
+<tr>
+<td>Stop loss</td>
+<td>Capital return below −4%, checked on 5m bars</td>
+</tr>
+<tr>
+<td>Path exit</td>
+<td>p_path &lt; 0.45 schedules an exit 60 minutes later</td>
+</tr>
+<tr>
+<td>Max entries</td>
+<td>2 per day, with a 15-minute cooldown after each exit</td>
+</tr>
+<tr>
+<td>Sizing</td>
+<td>Capital 225,000, lot 65, slippage 0.5% on each side</td>
+</tr>
+</table>
 <p>&nbsp;</p>
-<pre>cd algotrademodel/scripts/nifty_v1/training/strangle_new_strategy_model/api_creation
-python app.py                 # local http://127.0.0.1:8089
-# live VM: http://34.93.14.93:8102</pre>
+<p>Path checks run at entry + 120m, + 180m, + 240m and + 300m, and no later than 14:15. A low score sets <code>exit_at</code> to 60 minutes after the check.</p>
 <p>&nbsp;</p>
-<p>Use Postman <code>POST</code> + <code>Content-Type: application/json</code>.</p>
-<p>Prefer pasting <code>entry_details</code> from each <b>enter</b> into the next <b>exit</b> body.</p>
-<p>Do not re-call <code>/session/prepare</code> mid-scenario unless you want a clean day (<code>&quot;reset_entries&quot;: true</code>).</p>
+<p>Model folders under <code>data/models/v1/nifty/</code>:</p>
 <p>&nbsp;</p>
-<p>---</p>
+<li><code>strangle_fwd_binary_lean_0945_1315_5m_y90_rolling_6m/&lt;OOT-Monday&gt;/</code></li>
+<li><code>strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m/&lt;OOT-Monday&gt;/</code></li>
+<li><code>strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m/&lt;OOT-Monday&gt;/</code></li>
 <p>&nbsp;</p>
-<h2>Prediction data mode (<code>POST /models/load</code>)</h2>
+<h2>Upstox token</h2>
+<p>&nbsp;</p>
+<p>The API reads option OI from Upstox, and uses Upstox prices only when <code>/decide</code> did not supply one. Set <code>UPSTOX_ACCESS_TOKEN</code> in the service environment or in a <code>.env</code> file in <code>api_creation/</code>, the workspace root, or <code>algotrademodel/fetch_data_script/</code>.</p>
+<p>&nbsp;</p>
+<h2>1) Load models — <code>POST /models/load</code></h2>
+<p>&nbsp;</p>
+<p>Recommended at <b>09:00</b>. Required before <code>/session/prepare</code> and <code>/decide</code>.</p>
+<p>&nbsp;</p>
+<pre>{&quot;model_upload&quot;: true, &quot;prediction_data_mode&quot;: &quot;live_hybrid&quot;, &quot;week&quot;: &quot;2026-11-16&quot;}</pre>
+<p>&nbsp;</p>
+<p>Response (main fields):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;oot_week&quot;: &quot;2026-11-16&quot;,
+  &quot;predict_from&quot;: &quot;2026-11-16&quot;,
+  &quot;predict_to&quot;: &quot;2026-11-20&quot;,
+  &quot;prediction_data_mode&quot;: &quot;live_hybrid&quot;,
+  &quot;week_params&quot;: {
+    &quot;fine_tuned&quot;: true,
+    &quot;oot_monday&quot;: &quot;2026-11-16&quot;,
+    &quot;thr_applied&quot;: 0.75,
+    &quot;wings_allow&quot;: [
+      1,
+      2,
+      3,
+      4
+    ]
+  }
+}</pre>
+<p>&nbsp;</p>
+<li><code>week</code> is the Monday of the trading week. <code>asof</code> (any date in that week) also works. Leave both out to load the latest week on disk.</li>
+<li>Check that <code>week_params.fine_tuned</code> is <code>true</code>. If that week was not fine-tuned, the API falls back to threshold 0.75 and wings 1–4.</li>
 <p>&nbsp;</p>
 <table>
 <tr>
@@ -94,2355 +177,683 @@ python app.py                 # local http://127.0.0.1:8089
 <th>Use</th>
 </tr>
 <tr>
-<td>&quot;historical&quot;</td>
-<td>Backtest / Postman replay</td>
+<td>live_hybrid (default)</td>
+<td>Live trading. Same-day data comes from /decide, OI from Upstox, prior days from disk</td>
 </tr>
 <tr>
-<td>&quot;live_hybrid&quot;</td>
-<td>Same-day: priors historical; bars from /feed/minute live parquet</td>
+<td>historical</td>
+<td>Replay of past days from stored data</td>
 </tr>
 </table>
 <p>&nbsp;</p>
-<p>---</p>
+<h2>2) Prepare the session — <code>POST /session/prepare</code></h2>
 <p>&nbsp;</p>
-<h2>Clocks + path (2nd) model — locked in API</h2>
+<p>Recommended at <b>09:05</b>, after <code>/models/load</code>. Required before <code>/decide</code>.</p>
 <p>&nbsp;</p>
-<table>
-<tr>
-<th>Decide</th>
-<th>Interval</th>
-<th>Window</th>
-<th>Off-grid</th>
-</tr>
-<tr>
-<td>Entry</td>
-<td>15m</td>
-<td>09:45–13:15</td>
-<td>HTTP 400</td>
-</tr>
-<tr>
-<td>Exit / SL / path</td>
-<td>5m</td>
-<td>through 15:15</td>
-<td>HTTP 400 (e.g. 10:07)</td>
-</tr>
-</table>
+<pre>{&quot;trade_date&quot;: &quot;2026-11-17&quot;, &quot;expiry&quot;: &quot;2026-11-17&quot;}</pre>
 <p>&nbsp;</p>
-<h3>When is the path model called?</h3>
-<p>&nbsp;</p>
-<p>After entry at <code>T</code>, for horizons <b>180 / 240 / 300 / 360</b>:</p>
-<p>&nbsp;</p>
-<p><code>pred_datetime = min(T + horizon, 15:15) − 60m</code></p>
-<p>&nbsp;</p>
-<p>Example entry <code>10:00</code> → first path call at <b>12:00</b> (180m exit 13:00 − 60m lead).</p>
-<p>If <code>p_path &lt; 0.45</code> → latch soft exit at scheduled exit; until then decide <code>action=hold</code> with <code>path_action=latch_exit</code>. At soft-exit time → <code>action=exit</code>, <code>path_action=exit</code>.</p>
-<p>If <code>p_path ≥ 0.45</code> → <code>path_action=hold</code> (may re-score at later horizons).</p>
-<p>Not called if hard SL already hit, or before first pred clock.</p>
-<p>&nbsp;</p>
-<h3>How is <code>p_path</code> determined? (do <b>not</b> pass it for historical)</h3>
-<p>&nbsp;</p>
-<p><code>/session/prepare</code> warms that day’s rows from</p>
-<p><code>scored_path_steps_trend.parquet</code> (<code>path_scores_warmed</code> in the prepare response).</p>
-<p>&nbsp;</p>
-<p>On a path checkpoint, <code>/decide</code> exit resolves probability in this order:</p>
-<p>&nbsp;</p>
-<p>1. request <code>p_path</code> (override) → <code>source: &quot;request&quot;</code></p>
-<p>2. else request <code>path_features</code> → LightGBM <code>predict_path</code> → <code>source: &quot;predict_path&quot;</code></p>
-<p>3. else scored book warmed at prepare (match <code>entry_ts</code> + <code>wing_k</code> + pred clock) → <code>source: &quot;scored_book&quot;</code></p>
-<p>&nbsp;</p>
-<p>Historical Postman replay should <b>omit <code>p_path</code></b>.</p>
-<p>Lookup: entry thr week60 fine-tune is separate; path compare stays fixed at <code>thr_path=0.45</code>.</p>
-<p>&nbsp;</p>
-<h3><code>path_model</code> on every exit decide response</h3>
-<p>&nbsp;</p>
-<p>Top-level response also hoists <code>path_model</code>, <code>path_action</code>, <code>p_path</code>, <code>path_schedule</code>:</p>
+<p>Response (main fields):</p>
 <p>&nbsp;</p>
 <pre>{
   &quot;ok&quot;: true,
-  &quot;result&quot;: { &quot;action&quot;: &quot;hold&quot;, &quot;path_model&quot;: { &quot;...&quot;: &quot;...&quot; } },
-  &quot;path_model&quot;: {
-    &quot;called&quot;: true,
-    &quot;p_path&quot;: 0.5553847585011076,
-    &quot;thr_path&quot;: 0.45,
-    &quot;below_thr&quot;: false,
-    &quot;path_action&quot;: &quot;hold&quot;,
-    &quot;horizon_min&quot;: 180,
-    &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-    &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-    &quot;source&quot;: &quot;scored_book&quot;,
-    &quot;message&quot;: &quot;p_path 0.5554 &gt;= thr_path 0.45 -&gt; hold; next horizon may re-score later&quot;
-  },
-  &quot;path_action&quot;: &quot;hold&quot;,
-  &quot;p_path&quot;: 0.5553847585011076
-}</pre>
-<p>&nbsp;</p>
-<p><code>path_action</code>: <code>hold</code> | <code>latch_exit</code> | <code>exit</code> | <code>skipped_not_due</code> | <code>skipped_sl</code> | …</p>
-<p><code>source</code>: <code>scored_book</code> | <code>predict_path</code> | <code>request</code> | <code>latched</code> | <code>none</code></p>
-<p>&nbsp;</p>
-<p>---</p>
-<p>&nbsp;</p>
-<h2>Wings allowed = <code>{1, 2, 3, 4}</code></h2>
-<p>&nbsp;</p>
-<p>Yes — lock is <b>wings 1–4</b> (<code>prefer_lower_wing: true</code>).</p>
-<p>Send <b>all four</b> candidates (or <code>use_scored_book</code>). Engine keeps wings in <code>{1,2,3,4}</code> with <code>p120 ≥ thr_applied</code> + trend filters; picks <b>lowest <code>wing_k</code></b>, then highest <code>p120</code>.</p>
-<p>&nbsp;</p>
-<p>---</p>
-<p>&nbsp;</p>
-<h2>1) Load models + thr</h2>
-<p>&nbsp;</p>
-<p>Loads entry120 + path LightGBM for the OOT Monday and returns <code>thr_applied</code> for that week.</p>
-<p>&nbsp;</p>
-<pre>POST /models/load</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;model_upload&quot;: true,
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;week&quot;: &quot;2026-08-10&quot;
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;available_weeks_tail&quot;: [
-    &quot;2026-10-19&quot;,
-    &quot;2026-10-26&quot;,
-    &quot;2026-11-02&quot;
-  ],
-  &quot;entry_model_dir&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m\\2026-08-10&quot;,
-  &quot;latency_ms&quot;: 193.66,
-  &quot;model_upload&quot;: true,
-  &quot;n_entry_features&quot;: 114,
-  &quot;n_path_features&quot;: 237,
-  &quot;ok&quot;: true,
-  &quot;oot_start&quot;: &quot;2026-08-10&quot;,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;path_model_dir&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m\\2026-08-10&quot;,
-  &quot;predict_from&quot;: &quot;2026-08-10&quot;,
-  &quot;predict_to&quot;: &quot;2026-08-14&quot;,
-  &quot;prediction&quot;: {
-    &quot;config_default&quot;: &quot;historical&quot;,
-    &quot;live_parquet_dir&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive&quot;,
-    &quot;modes&quot;: {
-      &quot;historical&quot;: &quot;Prepare from canonical raw; decide may use scored-book features.&quot;,
-      &quot;live_hybrid&quot;: &quot;Priors from historical; same-day bars from /feed/minute live parquet.&quot;
-    },
-    &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-    &quot;write_live_parquet_on_feed&quot;: true
-  },
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;prediction_end&quot;: &quot;2026-08-14&quot;,
-  &quot;prediction_start&quot;: &quot;2026-08-10&quot;,
-  &quot;resolve&quot;: {
-    &quot;oot_monday&quot;: &quot;2026-08-10&quot;,
-    &quot;source&quot;: &quot;week&quot;
-  },
-  &quot;thr&quot;: {
-    &quot;n_weeks&quot;: 232,
-    &quot;ok&quot;: true,
-    &quot;path&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet&quot;,
-    &quot;tail&quot;: [
-      [
-        &quot;2026-10-05&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-10-12&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-10-19&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-10-26&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-11-02&quot;,
-        0.75
-      ]
-    ]
-  },
-  &quot;thr_applied&quot;: 0.75,
-  &quot;train_end&quot;: &quot;2026-08-07&quot;
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>2) Prepare session (warms path scores)</h2>
-<p>&nbsp;</p>
-<p><code>POST /session/prepare</code> with <code>&quot;reset_entries&quot;: true</code> prepares the day and wipes entries. Also warms that day’s scored path <code>p_path</code> rows (<code>path_scores_warmed</code> in output). <code>trade_date</code> must sit in the loaded week Mon–Fri.</p>
-<p>&nbsp;</p>
-<pre>POST /session/prepare</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;trade_date&quot;: &quot;2026-08-12&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;reset_entries&quot;: true
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;cache&quot;: {
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;first_ts&quot;: &quot;2026-08-12 09:15:00&quot;,
-    &quot;has_prior_eod_spot&quot;: true,
-    &quot;last_ts&quot;: &quot;2026-08-12 09:44:00&quot;,
-    &quot;n_bars&quot;: 30,
-    &quot;spot_0915&quot;: 24441.45,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;disk_hydrate&quot;: {
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;n_morning_bars&quot;: 30,
-    &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-    &quot;priors&quot;: {
-      &quot;prior_day_range&quot;: 146.25,
-      &quot;prior_eod_spot&quot;: 24450.25,
-      &quot;prior_eod_vix&quot;: 11.88,
-      &quot;r5_norm&quot;: NaN
-    },
-    &quot;source&quot;: &quot;disk&quot;,
-    &quot;spot_0915&quot;: 24441.45,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;entries_remaining&quot;: 2,
-  &quot;entries_today&quot;: 0,
-  &quot;free_at&quot;: null,
-  &quot;latency_ms&quot;: 179.41,
-  &quot;live_day&quot;: null,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;ok&quot;: true,
-  &quot;open_trade&quot;: null,
-  &quot;path_scores_warmed&quot;: {
-    &quot;n_entries&quot;: 15,
-    &quot;n_path_steps&quot;: 60,
-    &quot;sample_pred_clocks&quot;: [
-      &quot;2026-08-12 11:45:00&quot;,
-      &quot;2026-08-12 12:00:00&quot;,
-      &quot;2026-08-12 12:15:00&quot;,
-      &quot;2026-08-12 12:30:00&quot;,
-      &quot;2026-08-12 12:45:00&quot;,
-      &quot;2026-08-12 13:00:00&quot;
-    ],
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;,
-    &quot;warmed&quot;: true
-  },
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;prediction_window&quot;: {
-    &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-    &quot;predict_from&quot;: &quot;2026-08-10&quot;,
-    &quot;predict_to&quot;: &quot;2026-08-14&quot;
-  },
   &quot;prepared&quot;: {
     &quot;entries_preserved&quot;: false,
     &quot;entries_today&quot;: 0,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
+    &quot;expiry&quot;: &quot;2026-11-17&quot;,
+    &quot;spot_0916&quot;: null,
+    &quot;trade_date&quot;: &quot;2026-11-17&quot;
   },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 2,
-    &quot;entries_today&quot;: 0,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 30,
-    &quot;open_trade&quot;: null,
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
+  &quot;live_inputs&quot;: {
+    &quot;n_winrate_rows&quot;: 473,
+    &quot;oi&quot;: {
+      &quot;expiries_loaded&quot;: [
+        &quot;2026-11-17&quot;
+      ],
+      &quot;source&quot;: &quot;upstox&quot;,
+      &quot;token_set&quot;: true,
+      &quot;token_var&quot;: &quot;UPSTOX_ACCESS_TOKEN&quot;
+    },
+    &quot;prior_session&quot;: &quot;2026-11-16&quot;
   },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>3) Enter (wings 1–4)</h2>
-<p>&nbsp;</p>
-<p>Send <b>all</b> locked wings <code>{1,2,3,4}</code> as <b>raw</b> legs only (strikes + premiums + OI/volume).</p>
-<p><b>Do not</b> send <code>p120</code> or trend-filter fields — the API fills them. <code>prefer_lower_wing</code> picks lowest wing among those that pass thr + filters.</p>
-<p>Canonical raw fixture: <b><code>_postman_raw_enter.json</code></b> (also <code>api_io_json/decide_raw_enter.json</code>).</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 10:00:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24000.0,
-  &quot;vix_close&quot;: 12.0,
-  &quot;candidates&quot;: [
-    {
-      &quot;wing_k&quot;: 4,
-      &quot;pe_strike&quot;: 23800.0,
-      &quot;ce_strike&quot;: 24200.0,
-      &quot;pe_close&quot;: 55.0,
-      &quot;ce_close&quot;: 55.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.99,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    },
-    {
-      &quot;wing_k&quot;: 3,
-      &quot;pe_strike&quot;: 23850.0,
-      &quot;ce_strike&quot;: 24150.0,
-      &quot;pe_close&quot;: 70.0,
-      &quot;ce_close&quot;: 70.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.97,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    },
-    {
-      &quot;wing_k&quot;: 2,
-      &quot;pe_strike&quot;: 23900.0,
-      &quot;ce_strike&quot;: 24100.0,
-      &quot;pe_close&quot;: 85.0,
-      &quot;ce_close&quot;: 85.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.96,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    },
-    {
-      &quot;wing_k&quot;: 1,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;pe_close&quot;: 100.0,
-      &quot;ce_close&quot;: 100.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.9,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    }
-  ]
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:00:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 1.62,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;enter&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;n_passed&quot;: 4,
-    &quot;p120&quot;: 0.9,
-    &quot;reason&quot;: &quot;enter&quot;,
-    &quot;thr_applied&quot;: 0.75
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 31,
-    &quot;open_trade&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>4) Hold (open trade, path not due yet)</h2>
-<p>&nbsp;</p>
-<p>Same premiums ≈ entry → capital return near 0; path checkpoint not due yet → <code>hold</code>.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 10:05:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24000.0,
-  &quot;pe_close&quot;: 100.0,
-  &quot;ce_close&quot;: 100.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:05:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 2.43,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;p_path&quot;: null,
-  &quot;path_action&quot;: &quot;skipped_not_due&quot;,
-  &quot;path_model&quot;: {
-    &quot;called&quot;: false,
-    &quot;horizon_min&quot;: 180,
-    &quot;message&quot;: &quot;path model next due at 12:00&quot;,
-    &quot;p_path&quot;: null,
-    &quot;path_action&quot;: &quot;skipped_not_due&quot;,
-    &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-    &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-    &quot;source&quot;: &quot;none&quot;,
-    &quot;thr_path&quot;: 0.45
-  },
-  &quot;path_schedule&quot;: [
-    {
-      &quot;horizon_min&quot;: 180,
-      &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 240,
-      &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 300,
-      &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 360,
-      &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-    }
+  &quot;thr_applied&quot;: 0.75,
+  &quot;wings_allow&quot;: [
+    1,
+    2,
+    3,
+    4
   ],
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;hold&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;next_path_checks&quot;: [
-      {
-        &quot;exit&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;horizon_min&quot;: 180,
-        &quot;pred&quot;: &quot;2026-08-12 12:00:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;horizon_min&quot;: 240,
-        &quot;pred&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 15:00:00&quot;,
-        &quot;horizon_min&quot;: 300,
-        &quot;pred&quot;: &quot;2026-08-12 14:00:00&quot;
-      }
-    ],
-    &quot;path_model&quot;: {
-      &quot;called&quot;: false,
-      &quot;horizon_min&quot;: 180,
-      &quot;message&quot;: &quot;path model next due at 12:00&quot;,
-      &quot;p_path&quot;: null,
-      &quot;path_action&quot;: &quot;skipped_not_due&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;source&quot;: &quot;none&quot;,
-      &quot;thr_path&quot;: 0.45
-    },
-    &quot;path_schedule&quot;: [
-      {
-        &quot;horizon_min&quot;: 180,
-        &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 240,
-        &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 300,
-        &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 360,
-        &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-      }
-    ],
-    &quot;premium_return_pct&quot;: -0.05777777777777696,
-    &quot;reason&quot;: &quot;hold&quot;,
-    &quot;sl_5m&quot;: -4.0
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 32,
-    &quot;open_trade&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>5) Stop loss 5m</h2>
-<p>&nbsp;</p>
-<p>Exit premiums ~170/170 with entry ~100/100 → return ≈ −4.12% &amp;lt; −4 → <code>stop_loss_5m</code>. Sets 15m cooldown. <code>path_model.path_action=skipped_sl</code>.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 10:10:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24000.0,
-  &quot;pe_close&quot;: 170.0,
-  &quot;ce_close&quot;: 170.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:10:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 1.31,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;p_path&quot;: null,
-  &quot;path_action&quot;: &quot;skipped_sl&quot;,
-  &quot;path_model&quot;: {
-    &quot;called&quot;: false,
-    &quot;horizon_min&quot;: null,
-    &quot;message&quot;: &quot;hard SL hit before/without path model call&quot;,
-    &quot;p_path&quot;: null,
-    &quot;path_action&quot;: &quot;skipped_sl&quot;,
-    &quot;pred_datetime&quot;: null,
-    &quot;scheduled_exit_datetime&quot;: null,
-    &quot;source&quot;: &quot;none&quot;,
-    &quot;thr_path&quot;: 0.45
-  },
-  &quot;path_schedule&quot;: [
-    {
-      &quot;horizon_min&quot;: 180,
-      &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 240,
-      &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 300,
-      &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 360,
-      &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-    }
-  ],
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;exit&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;exit_ce&quot;: 170.0,
-    &quot;exit_credit&quot;: 340.0,
-    &quot;exit_pe&quot;: 170.0,
-    &quot;exit_reason&quot;: &quot;stop_loss_5m&quot;,
-    &quot;free_at&quot;: &quot;2026-08-12 10:25:00&quot;,
-    &quot;held_minutes&quot;: 10,
-    &quot;path_model&quot;: {
-      &quot;called&quot;: false,
-      &quot;horizon_min&quot;: null,
-      &quot;message&quot;: &quot;hard SL hit before/without path model call&quot;,
-      &quot;p_path&quot;: null,
-      &quot;path_action&quot;: &quot;skipped_sl&quot;,
-      &quot;pred_datetime&quot;: null,
-      &quot;scheduled_exit_datetime&quot;: null,
-      &quot;source&quot;: &quot;none&quot;,
-      &quot;thr_path&quot;: 0.45
-    },
-    &quot;path_schedule&quot;: [
-      {
-        &quot;horizon_min&quot;: 180,
-        &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 240,
-        &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 300,
-        &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 360,
-        &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-      }
-    ],
-    &quot;premium_return_pct&quot;: -4.122444444444445
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: &quot;2026-08-12 10:25:00&quot;,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 33,
-    &quot;open_trade&quot;: null,
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>6) Cooldown block</h2>
-<p>&nbsp;</p>
-<p>Re-entry before <code>free_at</code> → <code>in_cooldown_period</code>.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 10:15:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24000.0,
-  &quot;candidates&quot;: [
-    {
-      &quot;wing_k&quot;: 1,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;pe_close&quot;: 100.0,
-      &quot;ce_close&quot;: 100.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.95,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    }
-  ]
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:15:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 0.97,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;no_entry&quot;,
-    &quot;cooldown_minutes&quot;: 15,
-    &quot;free_at&quot;: &quot;2026-08-12 10:25:00&quot;,
-    &quot;message&quot;: &quot;in cooldown period - next entry allowed at 2026-08-12 10:25:00 (15m after last exit; 10m remaining)&quot;,
-    &quot;minutes_remaining&quot;: 10,
-    &quot;reason&quot;: &quot;in_cooldown_period&quot;
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: &quot;2026-08-12 10:25:00&quot;,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 34,
-    &quot;open_trade&quot;: null,
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>7) Max entries (3rd blocked)</h2>
-<p>&nbsp;</p>
-<p>After 2 entries that day → <code>max_entries_reached</code>.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 11:00:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24000.0,
-  &quot;candidates&quot;: [
-    {
-      &quot;wing_k&quot;: 1,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;pe_close&quot;: 100.0,
-      &quot;ce_close&quot;: 100.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.95,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    }
-  ]
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 11:00:00&quot;,
-  &quot;entries_remaining&quot;: 0,
-  &quot;entries_today&quot;: 2,
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 1.8,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;no_entry&quot;,
-    &quot;entries_remaining&quot;: 0,
-    &quot;entries_today&quot;: 2,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;reason&quot;: &quot;max_entries_reached&quot;
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 0,
-    &quot;entries_today&quot;: 2,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: &quot;2026-08-12 10:50:00&quot;,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 37,
-    &quot;open_trade&quot;: null,
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>8) Path before first kick</h2>
-<p>&nbsp;</p>
-<p>Exit @ 10:30 after 10:00 entry → path not due. <code>path_action=skipped_not_due</code>, <code>called=false</code>, next pred <code>12:00</code>.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 10:30:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;pe_close&quot;: 100.0,
-  &quot;ce_close&quot;: 100.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:30:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 1.64,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;p_path&quot;: null,
-  &quot;path_action&quot;: &quot;skipped_not_due&quot;,
-  &quot;path_model&quot;: {
-    &quot;called&quot;: false,
-    &quot;horizon_min&quot;: 180,
-    &quot;message&quot;: &quot;path model next due at 12:00&quot;,
-    &quot;p_path&quot;: null,
-    &quot;path_action&quot;: &quot;skipped_not_due&quot;,
-    &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-    &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-    &quot;source&quot;: &quot;none&quot;,
-    &quot;thr_path&quot;: 0.45
-  },
-  &quot;path_schedule&quot;: [
-    {
-      &quot;horizon_min&quot;: 180,
-      &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 240,
-      &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 300,
-      &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 360,
-      &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-    }
-  ],
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;hold&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;next_path_checks&quot;: [
-      {
-        &quot;exit&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;horizon_min&quot;: 180,
-        &quot;pred&quot;: &quot;2026-08-12 12:00:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;horizon_min&quot;: 240,
-        &quot;pred&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 15:00:00&quot;,
-        &quot;horizon_min&quot;: 300,
-        &quot;pred&quot;: &quot;2026-08-12 14:00:00&quot;
-      }
-    ],
-    &quot;path_model&quot;: {
-      &quot;called&quot;: false,
-      &quot;horizon_min&quot;: 180,
-      &quot;message&quot;: &quot;path model next due at 12:00&quot;,
-      &quot;p_path&quot;: null,
-      &quot;path_action&quot;: &quot;skipped_not_due&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;source&quot;: &quot;none&quot;,
-      &quot;thr_path&quot;: 0.45
-    },
-    &quot;path_schedule&quot;: [
-      {
-        &quot;horizon_min&quot;: 180,
-        &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 240,
-        &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 300,
-        &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 360,
-        &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-      }
-    ],
-    &quot;premium_return_pct&quot;: -0.05777777777777696,
-    &quot;reason&quot;: &quot;hold&quot;,
-    &quot;sl_5m&quot;: -4.0
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 32,
-    &quot;open_trade&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>9) Path hold (auto <code>p_path</code>, no body field)</h2>
-<p>&nbsp;</p>
-<p>Entry @ 10:00 → path pred @ 12:00. <b>Do not send <code>p_path</code>.</b> API uses scored book warmed at prepare (<code>source=scored_book</code>, ~0.555 ≥ 0.45) → <code>path_action=hold</code>.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;pe_close&quot;: 100.0,
-  &quot;ce_close&quot;: 100.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: 0.5553847585011076,
-    &quot;last_path_action&quot;: &quot;hold&quot;,
-    &quot;last_path_horizon_min&quot;: 180,
-    &quot;last_path_pred_ts&quot;: &quot;2026-08-12 12:00:00&quot;,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 1.86,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;p_path&quot;: 0.5553847585011076,
-  &quot;path_action&quot;: &quot;hold&quot;,
-  &quot;path_model&quot;: {
-    &quot;below_thr&quot;: false,
-    &quot;called&quot;: true,
-    &quot;horizon_min&quot;: 180,
-    &quot;message&quot;: &quot;p_path 0.5554 &gt;= thr_path 0.45 -&gt; hold; next horizon may re-score later&quot;,
-    &quot;p_path&quot;: 0.5553847585011076,
-    &quot;path_action&quot;: &quot;hold&quot;,
-    &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-    &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-    &quot;source&quot;: &quot;scored_book&quot;,
-    &quot;thr_path&quot;: 0.45
-  },
-  &quot;path_schedule&quot;: [
-    {
-      &quot;horizon_min&quot;: 180,
-      &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 240,
-      &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 300,
-      &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 360,
-      &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-    }
-  ],
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;hold&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: 0.5553847585011076,
-      &quot;last_path_action&quot;: &quot;hold&quot;,
-      &quot;last_path_horizon_min&quot;: 180,
-      &quot;last_path_pred_ts&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;next_path_checks&quot;: [
-      {
-        &quot;exit&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;horizon_min&quot;: 180,
-        &quot;pred&quot;: &quot;2026-08-12 12:00:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;horizon_min&quot;: 240,
-        &quot;pred&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 15:00:00&quot;,
-        &quot;horizon_min&quot;: 300,
-        &quot;pred&quot;: &quot;2026-08-12 14:00:00&quot;
-      }
-    ],
-    &quot;path_model&quot;: {
-      &quot;below_thr&quot;: false,
-      &quot;called&quot;: true,
-      &quot;horizon_min&quot;: 180,
-      &quot;message&quot;: &quot;p_path 0.5554 &gt;= thr_path 0.45 -&gt; hold; next horizon may re-score later&quot;,
-      &quot;p_path&quot;: 0.5553847585011076,
-      &quot;path_action&quot;: &quot;hold&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-      &quot;source&quot;: &quot;scored_book&quot;,
-      &quot;thr_path&quot;: 0.45
-    },
-    &quot;path_schedule&quot;: [
-      {
-        &quot;horizon_min&quot;: 180,
-        &quot;note&quot;: &quot;call path model at/after 12:00 (= exit 13:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 12:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 240,
-        &quot;note&quot;: &quot;call path model at/after 13:00 (= exit 14:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 13:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 300,
-        &quot;note&quot;: &quot;call path model at/after 14:00 (= exit 15:00 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:00:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:00:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 360,
-        &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-      }
-    ],
-    &quot;premium_return_pct&quot;: -0.05777777777777696,
-    &quot;reason&quot;: &quot;hold&quot;,
-    &quot;sl_5m&quot;: -4.0
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 33,
-    &quot;open_trade&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: 0.5553847585011076,
-      &quot;last_path_action&quot;: &quot;hold&quot;,
-      &quot;last_path_horizon_min&quot;: 180,
-      &quot;last_path_pred_ts&quot;: &quot;2026-08-12 12:00:00&quot;,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>10) Enter 09:45 (setup for path latch)</h2>
-<p>&nbsp;</p>
-<p>Prepare with <code>&quot;reset_entries&quot;: true</code>, then enter @ 09:45 so first path pred is <b>11:45</b> (scored latch day).</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 09:45:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24000.0,
-  &quot;vix_close&quot;: 12.0,
-  &quot;candidates&quot;: [
-    {
-      &quot;wing_k&quot;: 4,
-      &quot;pe_strike&quot;: 23800.0,
-      &quot;ce_strike&quot;: 24200.0,
-      &quot;pe_close&quot;: 55.0,
-      &quot;ce_close&quot;: 55.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.99,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    },
-    {
-      &quot;wing_k&quot;: 3,
-      &quot;pe_strike&quot;: 23850.0,
-      &quot;ce_strike&quot;: 24150.0,
-      &quot;pe_close&quot;: 70.0,
-      &quot;ce_close&quot;: 70.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.97,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    },
-    {
-      &quot;wing_k&quot;: 2,
-      &quot;pe_strike&quot;: 23900.0,
-      &quot;ce_strike&quot;: 24100.0,
-      &quot;pe_close&quot;: 85.0,
-      &quot;ce_close&quot;: 85.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.96,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    },
-    {
-      &quot;wing_k&quot;: 1,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;pe_close&quot;: 100.0,
-      &quot;ce_close&quot;: 100.0,
-      &quot;spot_close&quot;: 24000.0,
-      &quot;p120&quot;: 0.9,
-      &quot;broke_sess_high&quot;: 0,
-      &quot;broke_sess_low&quot;: 0,
-      &quot;broke_roll15_high&quot;: 0,
-      &quot;broke_roll15_low&quot;: 0,
-      &quot;mins_below_support_15&quot;: 0.0,
-      &quot;mins_above_resist_15&quot;: 0.0,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;
-    }
-  ]
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 09:45:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 2.08,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;enter&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;n_passed&quot;: 4,
-    &quot;p120&quot;: 0.9,
-    &quot;reason&quot;: &quot;enter&quot;,
-    &quot;thr_applied&quot;: 0.75
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 31,
-    &quot;open_trade&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: null,
-      &quot;last_path_action&quot;: null,
-      &quot;last_path_horizon_min&quot;: null,
-      &quot;last_path_pred_ts&quot;: null,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: null,
-      &quot;soft_exit_reason&quot;: null,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>11) Path soft-exit latch (auto <code>p_path</code>)</h2>
-<p>&nbsp;</p>
-<p>Exit @ 11:45 <b>without</b> <code>p_path</code>. Scored book ~0.239 &amp;lt; 0.45 → <code>path_action=latch_exit</code>, <code>source=scored_book</code>; decide <code>action=hold</code> until soft exit 12:45.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;pe_close&quot;: 100.0,
-  &quot;ce_close&quot;: 100.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: 0.23891076298457586,
-    &quot;last_path_action&quot;: &quot;latch_exit&quot;,
-    &quot;last_path_horizon_min&quot;: 180,
-    &quot;last_path_pred_ts&quot;: &quot;2026-08-12 11:45:00&quot;,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: &quot;2026-08-12 12:45:00&quot;,
-    &quot;soft_exit_reason&quot;: &quot;path_exit&quot;,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 2.53,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;p_path&quot;: 0.23891076298457586,
-  &quot;path_action&quot;: &quot;latch_exit&quot;,
-  &quot;path_model&quot;: {
-    &quot;below_thr&quot;: true,
-    &quot;called&quot;: true,
-    &quot;horizon_min&quot;: 180,
-    &quot;message&quot;: &quot;p_path 0.2389 &lt; thr_path 0.45 -&gt; soft-exit latched at 12:45; action until then = hold&quot;,
-    &quot;p_path&quot;: 0.23891076298457586,
-    &quot;path_action&quot;: &quot;latch_exit&quot;,
-    &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-    &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-    &quot;source&quot;: &quot;scored_book&quot;,
-    &quot;thr_path&quot;: 0.45
-  },
-  &quot;path_schedule&quot;: [
-    {
-      &quot;horizon_min&quot;: 180,
-      &quot;note&quot;: &quot;call path model at/after 11:45 (= exit 12:45 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 240,
-      &quot;note&quot;: &quot;call path model at/after 12:45 (= exit 13:45 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:45:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 300,
-      &quot;note&quot;: &quot;call path model at/after 13:45 (= exit 14:45 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 13:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:45:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 360,
-      &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-    }
-  ],
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;hold&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: 0.23891076298457586,
-      &quot;last_path_action&quot;: &quot;latch_exit&quot;,
-      &quot;last_path_horizon_min&quot;: 180,
-      &quot;last_path_pred_ts&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;soft_exit_reason&quot;: &quot;path_exit&quot;,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;next_path_checks&quot;: [
-      {
-        &quot;exit&quot;: &quot;2026-08-12 12:45:00&quot;,
-        &quot;horizon_min&quot;: 180,
-        &quot;pred&quot;: &quot;2026-08-12 11:45:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 13:45:00&quot;,
-        &quot;horizon_min&quot;: 240,
-        &quot;pred&quot;: &quot;2026-08-12 12:45:00&quot;
-      },
-      {
-        &quot;exit&quot;: &quot;2026-08-12 14:45:00&quot;,
-        &quot;horizon_min&quot;: 300,
-        &quot;pred&quot;: &quot;2026-08-12 13:45:00&quot;
-      }
-    ],
-    &quot;path_model&quot;: {
-      &quot;below_thr&quot;: true,
-      &quot;called&quot;: true,
-      &quot;horizon_min&quot;: 180,
-      &quot;message&quot;: &quot;p_path 0.2389 &lt; thr_path 0.45 -&gt; soft-exit latched at 12:45; action until then = hold&quot;,
-      &quot;p_path&quot;: 0.23891076298457586,
-      &quot;path_action&quot;: &quot;latch_exit&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;source&quot;: &quot;scored_book&quot;,
-      &quot;thr_path&quot;: 0.45
-    },
-    &quot;path_schedule&quot;: [
-      {
-        &quot;horizon_min&quot;: 180,
-        &quot;note&quot;: &quot;call path model at/after 11:45 (= exit 12:45 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 240,
-        &quot;note&quot;: &quot;call path model at/after 12:45 (= exit 13:45 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:45:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 300,
-        &quot;note&quot;: &quot;call path model at/after 13:45 (= exit 14:45 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 13:45:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:45:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 360,
-        &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-      }
-    ],
-    &quot;premium_return_pct&quot;: -0.05777777777777696,
-    &quot;reason&quot;: &quot;hold&quot;,
-    &quot;sl_5m&quot;: -4.0
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 32,
-    &quot;open_trade&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: 0.23891076298457586,
-      &quot;last_path_action&quot;: &quot;latch_exit&quot;,
-      &quot;last_path_horizon_min&quot;: 180,
-      &quot;last_path_pred_ts&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;soft_exit_reason&quot;: &quot;path_exit&quot;,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>12) Path exit (soft-exit time)</h2>
-<p>&nbsp;</p>
-<p>At/after latched exit time → <code>action=exit</code>, <code>exit_reason=path_exit</code>, <code>path_action=exit</code>. Still no <code>p_path</code> required.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;pe_close&quot;: 100.0,
-  &quot;ce_close&quot;: 100.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: 0.23891076298457586,
-    &quot;last_path_action&quot;: &quot;latch_exit&quot;,
-    &quot;last_path_horizon_min&quot;: 180,
-    &quot;last_path_pred_ts&quot;: &quot;2026-08-12 11:45:00&quot;,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: &quot;2026-08-12 12:45:00&quot;,
-    &quot;soft_exit_reason&quot;: &quot;path_exit&quot;,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-  &quot;entries_remaining&quot;: 1,
-  &quot;entries_today&quot;: 1,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: 0.23891076298457586,
-    &quot;last_path_action&quot;: &quot;latch_exit&quot;,
-    &quot;last_path_horizon_min&quot;: 180,
-    &quot;last_path_pred_ts&quot;: &quot;2026-08-12 11:45:00&quot;,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: &quot;2026-08-12 12:45:00&quot;,
-    &quot;soft_exit_reason&quot;: &quot;path_exit&quot;,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  },
-  &quot;feature_source&quot;: &quot;request&quot;,
-  &quot;latency_ms&quot;: 1.59,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;p_path&quot;: 0.23891076298457586,
-  &quot;path_action&quot;: &quot;exit&quot;,
-  &quot;path_model&quot;: {
-    &quot;below_thr&quot;: true,
-    &quot;called&quot;: true,
-    &quot;horizon_min&quot;: 180,
-    &quot;message&quot;: &quot;soft-exit time reached -&gt; exit&quot;,
-    &quot;p_path&quot;: 0.23891076298457586,
-    &quot;path_action&quot;: &quot;exit&quot;,
-    &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-    &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-    &quot;source&quot;: &quot;latched&quot;,
-    &quot;thr_path&quot;: 0.45
-  },
-  &quot;path_schedule&quot;: [
-    {
-      &quot;horizon_min&quot;: 180,
-      &quot;note&quot;: &quot;call path model at/after 11:45 (= exit 12:45 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 240,
-      &quot;note&quot;: &quot;call path model at/after 12:45 (= exit 13:45 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:45:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 300,
-      &quot;note&quot;: &quot;call path model at/after 13:45 (= exit 14:45 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 13:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:45:00&quot;
-    },
-    {
-      &quot;horizon_min&quot;: 360,
-      &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-    }
-  ],
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;exit&quot;,
-    &quot;entry_details&quot;: {
-      &quot;ce_strike&quot;: 24050.0,
-      &quot;entry_ce&quot;: 100.0,
-      &quot;entry_credit&quot;: 200.0,
-      &quot;entry_i&quot;: 1,
-      &quot;entry_pe&quot;: 100.0,
-      &quot;entry_spot&quot;: 24000.0,
-      &quot;entry_ts&quot;: &quot;2026-08-12 09:45:00&quot;,
-      &quot;expiry&quot;: &quot;2026-08-25&quot;,
-      &quot;last_p_path&quot;: 0.23891076298457586,
-      &quot;last_path_action&quot;: &quot;latch_exit&quot;,
-      &quot;last_path_horizon_min&quot;: 180,
-      &quot;last_path_pred_ts&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;p120&quot;: 0.9,
-      &quot;pe_strike&quot;: 23950.0,
-      &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-      &quot;soft_exit_at&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;soft_exit_reason&quot;: &quot;path_exit&quot;,
-      &quot;thr_applied&quot;: 0.75,
-      &quot;wing_k&quot;: 1
-    },
-    &quot;exit_ce&quot;: 100.0,
-    &quot;exit_credit&quot;: 200.0,
-    &quot;exit_pe&quot;: 100.0,
-    &quot;exit_reason&quot;: &quot;path_exit&quot;,
-    &quot;free_at&quot;: &quot;2026-08-12 13:00:00&quot;,
-    &quot;held_minutes&quot;: 180,
-    &quot;horizon_min&quot;: 180,
-    &quot;p_path&quot;: 0.23891076298457586,
-    &quot;path_model&quot;: {
-      &quot;below_thr&quot;: true,
-      &quot;called&quot;: true,
-      &quot;horizon_min&quot;: 180,
-      &quot;message&quot;: &quot;soft-exit time reached -&gt; exit&quot;,
-      &quot;p_path&quot;: 0.23891076298457586,
-      &quot;path_action&quot;: &quot;exit&quot;,
-      &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-      &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-      &quot;source&quot;: &quot;latched&quot;,
-      &quot;thr_path&quot;: 0.45
-    },
-    &quot;path_schedule&quot;: [
-      {
-        &quot;horizon_min&quot;: 180,
-        &quot;note&quot;: &quot;call path model at/after 11:45 (= exit 12:45 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 11:45:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 12:45:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 240,
-        &quot;note&quot;: &quot;call path model at/after 12:45 (= exit 13:45 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 12:45:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 13:45:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 300,
-        &quot;note&quot;: &quot;call path model at/after 13:45 (= exit 14:45 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 13:45:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 14:45:00&quot;
-      },
-      {
-        &quot;horizon_min&quot;: 360,
-        &quot;note&quot;: &quot;call path model at/after 14:15 (= exit 15:15 - 60m lead)&quot;,
-        &quot;pred_datetime&quot;: &quot;2026-08-12 14:15:00&quot;,
-        &quot;scheduled_exit_datetime&quot;: &quot;2026-08-12 15:15:00&quot;
-      }
-    ],
-    &quot;premium_return_pct&quot;: -0.05777777777777696
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 1,
-    &quot;entries_today&quot;: 1,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: &quot;2026-08-12 13:00:00&quot;,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 33,
-    &quot;open_trade&quot;: null,
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>13) Exit off 5m grid → 400</h2>
-<p>&nbsp;</p>
-<p><code>10:07</code> is between 5m bars → HTTP 400 (exit/SL/path only on 5m).</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;exit&quot;,
-  &quot;datetime&quot;: &quot;2026-08-12 10:07:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;pe_close&quot;: 100.0,
-  &quot;ce_close&quot;: 100.0,
-  &quot;entry_details&quot;: {
-    &quot;ce_strike&quot;: 24050.0,
-    &quot;entry_ce&quot;: 100.0,
-    &quot;entry_credit&quot;: 200.0,
-    &quot;entry_i&quot;: 1,
-    &quot;entry_pe&quot;: 100.0,
-    &quot;entry_spot&quot;: 24000.0,
-    &quot;entry_ts&quot;: &quot;2026-08-12 10:00:00&quot;,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;last_p_path&quot;: null,
-    &quot;last_path_action&quot;: null,
-    &quot;last_path_horizon_min&quot;: null,
-    &quot;last_path_pred_ts&quot;: null,
-    &quot;p120&quot;: 0.9,
-    &quot;pe_strike&quot;: 23950.0,
-    &quot;side&quot;: &quot;SHORT_STRANGLE&quot;,
-    &quot;soft_exit_at&quot;: null,
-    &quot;soft_exit_reason&quot;: null,
-    &quot;thr_applied&quot;: 0.75,
-    &quot;wing_k&quot;: 1
-  }
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 400)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;error&quot;: &quot;exit/SL/path only on 5m marks (got 10:07:00) - in-between times not allowed&quot;,
-  &quot;latency_ms&quot;: 0.97,
-  &quot;ok&quot;: false
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>14) Feed minute</h2>
-<p>&nbsp;</p>
-<p>Archives JSONL + live day parquet; warms session rings if prepared.</p>
-<p>&nbsp;</p>
-<pre>POST /feed/minute</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:30:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24010.0,
-  &quot;vix_close&quot;: 12.5,
-  &quot;pe_close&quot;: 90.0,
-  &quot;ce_close&quot;: 88.0,
-  &quot;pe_strike&quot;: 23950.0,
-  &quot;ce_strike&quot;: 24050.0
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:30:00&quot;,
-  &quot;feed&quot;: {
-    &quot;day_file&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_adaptive_5m_sl_minute\\2026-08-12.jsonl&quot;,
-    &quot;n_minutes_in_memory&quot;: 1,
-    &quot;store_dir&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_adaptive_5m_sl_minute&quot;,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;latency_ms&quot;: 54.22,
-  &quot;n_minutes_in_memory&quot;: 1,
-  &quot;ok&quot;: true,
-  &quot;parquet&quot;: {
-    &quot;datetime&quot;: &quot;2026-08-12 10:30:00&quot;,
-    &quot;ok&quot;: true,
-    &quot;options_day&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive\\options\\2026\\days\\2026-08-12.parquet&quot;,
-    &quot;spot_day&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive\\spot\\days\\2026-08-12.parquet&quot;,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;,
-    &quot;vix_day&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\parquet_strangle_adaptive\\vix\\days\\2026-08-12.parquet&quot;
-  },
-  &quot;path&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_adaptive_5m_sl_minute\\2026-08-12.jsonl&quot;,
-  &quot;session_note&quot;: &quot;session_updated&quot;,
-  &quot;stored&quot;: true,
-  &quot;trade_date&quot;: &quot;2026-08-12&quot;
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>15) Scored-book entry</h2>
-<p>&nbsp;</p>
-<p><code>use_scored_book: true</code> still <b>requires</b> <code>pe_close</code> + <code>ce_close</code> on the request.</p>
-<p>&nbsp;</p>
-<pre>POST /decide</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;use_scored_book&quot;: true,
-  &quot;datetime&quot;: &quot;2026-08-12 10:00:00&quot;,
-  &quot;expiry&quot;: &quot;2026-08-25&quot;,
-  &quot;spot_close&quot;: 24300.0,
-  &quot;pe_close&quot;: 80.0,
-  &quot;ce_close&quot;: 75.0
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;datetime&quot;: &quot;2026-08-12 10:00:00&quot;,
-  &quot;entries_remaining&quot;: 2,
   &quot;entries_today&quot;: 0,
-  &quot;feature_source&quot;: &quot;scored_book&quot;,
-  &quot;latency_ms&quot;: 7.02,
-  &quot;max_entries_per_day&quot;: 2,
-  &quot;mode&quot;: &quot;entry&quot;,
-  &quot;ok&quot;: true,
-  &quot;oot_week&quot;: &quot;2026-08-10&quot;,
-  &quot;prediction_data_mode&quot;: &quot;historical&quot;,
-  &quot;result&quot;: {
-    &quot;action&quot;: &quot;no_entry&quot;,
-    &quot;message&quot;: &quot;no wing passed thr + trend filters&quot;,
-    &quot;n_candidates&quot;: 1,
-    &quot;reason&quot;: &quot;andgate_not_met&quot;,
-    &quot;thr_applied&quot;: 0.75
-  },
-  &quot;session&quot;: {
-    &quot;entries_remaining&quot;: 2,
-    &quot;entries_today&quot;: 0,
-    &quot;expiry&quot;: &quot;2026-08-25&quot;,
-    &quot;free_at&quot;: null,
-    &quot;max_entries_per_day&quot;: 2,
-    &quot;n_spot_bars&quot;: 32,
-    &quot;open_trade&quot;: null,
-    &quot;prepared&quot;: true,
-    &quot;spot_0916&quot;: 24399.5,
-    &quot;trade_date&quot;: &quot;2026-08-12&quot;
-  },
-  &quot;thr_applied&quot;: 0.75
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>16) Train validate</h2>
-<p>&nbsp;</p>
-<p>Entry+path layout + nested week60 thr checks (no retrain).</p>
-<p>&nbsp;</p>
-<pre>GET /train/validate</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<p>_none (GET)_</p>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;ok&quot;: true,
-  &quot;n_pass&quot;: 10,
-  &quot;n_fail&quot;: 0,
-  &quot;sample_week&quot;: &quot;2026-11-02&quot;,
-  &quot;summary_or_thr&quot;: {
-    &quot;api_serves&quot;: &quot;thr_applied from thr_week_lb60d_a070_floor075.parquet per OOT Monday&quot;,
-    &quot;formula&quot;: &quot;clip(0.72+0.7*(raw-0.72), floor=0.75, hi=0.9)&quot;,
-    &quot;lookback_days&quot;: 60,
-    &quot;n_mondays&quot;: 232
-  },
-  &quot;failed&quot;: [],
-  &quot;note&quot;: &quot;full checks omitted in capture; call endpoint for complete payload&quot;
-}</pre>
-<p>&nbsp;</p>
-<p>---</p>
-<h2>17) Weekly train dry-run</h2>
-<p>&nbsp;</p>
-<p>Patches rolling-train notebook for OOT Monday; <code>execute_notebook: true</code> would retrain.</p>
-<p>&nbsp;</p>
-<pre>POST /train/weekly</pre>
-<p>&nbsp;</p>
-<h3>Input</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;oot_monday&quot;: &quot;2026-08-10&quot;,
-  &quot;execute_notebook&quot;: false
-}</pre>
-<p>&nbsp;</p>
-<h3>Output (live, HTTP 200)</h3>
-<p>&nbsp;</p>
-<pre>{
-  &quot;entry_model_dir&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m&quot;,
-  &quot;execute_notebook&quot;: false,
-  &quot;finished_at&quot;: &quot;2026-12-05T10:50:00&quot;,
-  &quot;latency_ms&quot;: 59.01,
-  &quot;notebook_prepare&quot;: {
-    &quot;data_through&quot;: &quot;2026-08-16&quot;,
-    &quot;dest&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\live_feed\\v1\\nifty\\strangle_weekly_train_runs\\train_patched_2026-08-10.ipynb&quot;,
-    &quot;missing_assigns&quot;: [],
-    &quot;oot_monday&quot;: &quot;2026-08-10&quot;,
-    &quot;replaced&quot;: {
-      &quot;DATA_THROUGH&quot;: true,
-      &quot;MAX_WEEKS&quot;: true,
-      &quot;OOT_FIRST_MONDAY&quot;: true,
-      &quot;SKIP_EXISTING&quot;: true
-    }
-  },
-  &quot;notebook_result&quot;: {
-    &quot;executed&quot;: false,
-    &quot;skipped&quot;: true
-  },
-  &quot;ok&quot;: true,
-  &quot;oot_monday&quot;: &quot;2026-08-10&quot;,
-  &quot;path_model_dir&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\models\\v1\\nifty\\strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m&quot;,
-  &quot;started_at&quot;: &quot;2026-12-05T10:50:00&quot;,
-  &quot;status&quot;: &quot;dry_run_ok&quot;,
-  &quot;thr&quot;: {
-    &quot;formula&quot;: &quot;clip(0.72+0.7*(raw-0.72), floor=0.75, hi=0.9)&quot;,
-    &quot;in_parquet&quot;: true,
-    &quot;note&quot;: &quot;thr_raw is fit on prior 60d candidate trades (grid max sum_ret), then shrink/floor with a=0.7. If week missing from parquet, API uses thr_floor until thr artifacts refresh.&quot;,
-    &quot;oot_monday&quot;: &quot;2026-08-10&quot;,
-    &quot;parquet&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet&quot;,
-    &quot;thr_applied&quot;: 0.75
-  },
-  &quot;thr_reload&quot;: {
-    &quot;n_weeks&quot;: 232,
-    &quot;ok&quot;: true,
-    &quot;path&quot;: &quot;C:\\Users\\gargk\\Documents\\algotrade_study_new\\data\\backtests\\v1\\nifty\\strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl\\thr_week_lb60d_a070_floor075.parquet&quot;,
-    &quot;tail&quot;: [
-      [
-        &quot;2026-10-05&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-10-12&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-10-19&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-10-26&quot;,
-        0.75
-      ],
-      [
-        &quot;2026-11-02&quot;,
-        0.75
-      ]
-    ]
+  &quot;entries_remaining&quot;: 2,
+  &quot;stored_minutes&quot;: {
+    &quot;first_minute&quot;: null,
+    &quot;last_minute&quot;: null,
+    &quot;n_minutes&quot;: 0,
+    &quot;trade_date&quot;: &quot;2026-11-17&quot;
   }
 }</pre>
 <p>&nbsp;</p>
-<p>---</p>
-<h2>Thr fine-tune (weekly) + EOD thr calibration</h2>
+<li><code>trade_date</code> must fall inside the loaded week (Monday–Friday).</li>
+<li><code>expiry</code> is the <b>nearest</b> Nifty expiry on or after <code>trade_date</code>. On expiry day, pass that same day.</li>
+<li>Prepare loads prior-session data and the Upstox contract list. Check <code>live_inputs.oi.token_set</code>.</li>
+<li>A new <code>trade_date</code> starts with a fresh entry count. Calling prepare again on the same day keeps stored minutes, the entry count and any open trade, so use the same body after a restart. Add <code>&quot;reset_entries&quot;: true</code> only to wipe the day&#x27;s trades.</li>
 <p>&nbsp;</p>
-<p>For OOT Monday <code>mon</code> (same formula as EOD thr pipeline when <code>EOD_THR_CALIBRATION_ENABLED=True</code>):</p>
-<p>1. <code>thr_raw</code> = best thr on prior <b>60 calendar days</b> only (grid max sum_ret on scored candidates).</p>
-<p>2. <code>thr_applied = clip(0.72 + 0.70·(raw − 0.72), 0.75, 0.90)</code>.</p>
-<p>3. API serves flat week thr from <code>thr_week_lb60d_a070_floor075.parquet</code>.</p>
+<h2>3) Decide — <code>POST /decide</code></h2>
 <p>&nbsp;</p>
-<p>Path threshold is <b>not</b> week-tuned: fixed <code>thr_path=0.45</code>. Historical path probabilities come from the weekly-trained path model via <code>scored_path_steps_trend.parquet</code>.</p>
+<p>Call once per minute from <b>09:15 to 15:15</b>. Every call stores that minute. The API builds all features itself and decides whether to enter, hold or exit.</p>
 <p>&nbsp;</p>
-<p>Also: <code>GET /train/validate_thr</code>, <code>python validate_thr_pipeline.py</code>.</p>
-<p>Cron status: <code>GET /data/source</code> → <code>eod_data</code> / <code>weekly_train</code> (all flags default <b>False</b>).</p>
+<table>
+<tr>
+<th>Field</th>
+<th>Required</th>
+<th>Meaning</th>
+</tr>
+<tr>
+<td>datetime</td>
+<td>yes</td>
+<td>Minute in IST, YYYY-MM-DD HH:MM:00</td>
+</tr>
+<tr>
+<td>expiry</td>
+<td>recommended</td>
+<td>Same expiry as prepare</td>
+</tr>
+<tr>
+<td>spot_close</td>
+<td>yes</td>
+<td>Nifty spot close for the minute</td>
+</tr>
+<tr>
+<td>spot_high, spot_low</td>
+<td>recommended</td>
+<td>Minute high and low; default to spot_close</td>
+</tr>
+<tr>
+<td>vix_close</td>
+<td>yes (live)</td>
+<td>India VIX close for the minute</td>
+</tr>
+<tr>
+<td>wings</td>
+<td>yes</td>
+<td>Wings 0–10, each with wing_k, pe_strike, ce_strike, pe_close, ce_close</td>
+</tr>
+<tr>
+<td>entry</td>
+<td>while in a trade</td>
+<td>The entry object returned by the enter response</td>
+</tr>
+</table>
 <p>&nbsp;</p>
-<p>---</p>
+<p>Wing <code>k</code> is PE at ATM − 50k and CE at ATM + 50k, where ATM is spot rounded to the nearest 50. Only wings 0–4 are traded; wings 5–10 give the API more stored prices. OI, volume and greeks are not inputs.</p>
 <p>&nbsp;</p>
-<h2>Scenario suite</h2>
+<p>The 09:15 call is required, because features are anchored to that minute.</p>
 <p>&nbsp;</p>
-<pre>python _run_scenario_tests.py   # 33 cases → _scenario_test_results.json</pre>
+<p>Examples below are a live-mode replay of 2026-11-17.</p>
 <p>&nbsp;</p>
-<p>Quick auto-path fixtures (no <code>p_path</code> in exit bodies): <code>_postman_auto_path_inputs.json</code>.</p>
+<h2>Example 1: warm-up at 09:15</h2>
 <p>&nbsp;</p>
-<p>See <code>README.md</code> for endpoint table.</p>
+<p>The first call of the day. The minute is stored.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>:</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;datetime&quot;: &quot;2026-11-17 09:15:00&quot;,
+  &quot;expiry&quot;: &quot;2026-11-17&quot;,
+  &quot;spot_close&quot;: 25323.1,
+  &quot;spot_high&quot;: 25329.5,
+  &quot;spot_low&quot;: 25267.3,
+  &quot;vix_close&quot;: 15.33,
+  &quot;wings&quot;: [
+    {&quot;wing_k&quot;: 0, &quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25300.0, &quot;pe_close&quot;: 57.75, &quot;ce_close&quot;: 84.8},
+    {&quot;wing_k&quot;: 1, &quot;pe_strike&quot;: 25250.0, &quot;ce_strike&quot;: 25350.0, &quot;pe_close&quot;: 38.1, &quot;ce_close&quot;: 59.15},
+    {&quot;wing_k&quot;: 2, &quot;pe_strike&quot;: 25200.0, &quot;ce_strike&quot;: 25400.0, &quot;pe_close&quot;: 25.0, &quot;ce_close&quot;: 39.85},
+    {&quot;wing_k&quot;: 3, &quot;pe_strike&quot;: 25150.0, &quot;ce_strike&quot;: 25450.0, &quot;pe_close&quot;: 16.45, &quot;ce_close&quot;: 24.3},
+    {&quot;wing_k&quot;: 4, &quot;pe_strike&quot;: 25100.0, &quot;ce_strike&quot;: 25500.0, &quot;pe_close&quot;: 10.1, &quot;ce_close&quot;: 16.0},
+    {&quot;wing_k&quot;: 5, &quot;pe_strike&quot;: 25050.0, &quot;ce_strike&quot;: 25550.0, &quot;pe_close&quot;: 6.75, &quot;ce_close&quot;: 9.6},
+    {&quot;wing_k&quot;: 6, &quot;pe_strike&quot;: 25000.0, &quot;ce_strike&quot;: 25600.0, &quot;pe_close&quot;: 4.55, &quot;ce_close&quot;: 4.95},
+    {&quot;wing_k&quot;: 7, &quot;pe_strike&quot;: 24950.0, &quot;ce_strike&quot;: 25650.0, &quot;pe_close&quot;: 3.25, &quot;ce_close&quot;: 3.5},
+    {&quot;wing_k&quot;: 8, &quot;pe_strike&quot;: 24900.0, &quot;ce_strike&quot;: 25700.0, &quot;pe_close&quot;: 2.45, &quot;ce_close&quot;: 2.45},
+    {&quot;wing_k&quot;: 9, &quot;pe_strike&quot;: 24850.0, &quot;ce_strike&quot;: 25750.0, &quot;pe_close&quot;: 1.85, &quot;ce_close&quot;: 1.95},
+    {&quot;wing_k&quot;: 10, &quot;pe_strike&quot;: 24800.0, &quot;ce_strike&quot;: 25800.0, &quot;pe_close&quot;: 1.65, &quot;ce_close&quot;: 1.6}
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 09:15:00&quot;,
+  &quot;action&quot;: &quot;no_entry&quot;,
+  &quot;reason&quot;: &quot;warmup&quot;
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 2: entry clock with no trade</h2>
+<p>&nbsp;</p>
+<p>The models scored the wings, but a trend filter blocked the entry.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>: the same body for <code>2026-11-17 09:45:00</code> without <code>entry</code>.</p>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 09:45:00&quot;,
+  &quot;action&quot;: &quot;no_entry&quot;,
+  &quot;reason&quot;: &quot;sess_break&quot;,
+  &quot;wing_k&quot;: 1,
+  &quot;p90&quot;: 0.8231205608161233,
+  &quot;p120&quot;: 0.852348728063262,
+  &quot;thr&quot;: 0.75
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 3: between entry clocks</h2>
+<p>&nbsp;</p>
+<p>Only 15-minute clocks can open a trade.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>: the same body for <code>2026-11-17 09:46:00</code> without <code>entry</code>.</p>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 09:46:00&quot;,
+  &quot;action&quot;: &quot;no_entry&quot;,
+  &quot;reason&quot;: &quot;stored&quot;
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 4: entry</h2>
+<p>&nbsp;</p>
+<p>Keep the returned <code>entry</code> object.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>:</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;datetime&quot;: &quot;2026-11-17 10:00:00&quot;,
+  &quot;expiry&quot;: &quot;2026-11-17&quot;,
+  &quot;spot_close&quot;: 25369.65,
+  &quot;spot_high&quot;: 25375.3,
+  &quot;spot_low&quot;: 25369.15,
+  &quot;vix_close&quot;: 14.99,
+  &quot;wings&quot;: [
+    {&quot;wing_k&quot;: 0, &quot;pe_strike&quot;: 25350.0, &quot;ce_strike&quot;: 25350.0, &quot;pe_close&quot;: 43.5, &quot;ce_close&quot;: 65.3},
+    {&quot;wing_k&quot;: 1, &quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25400.0, &quot;pe_close&quot;: 27.2, &quot;ce_close&quot;: 40.45},
+    {&quot;wing_k&quot;: 2, &quot;pe_strike&quot;: 25250.0, &quot;ce_strike&quot;: 25450.0, &quot;pe_close&quot;: 16.4, &quot;ce_close&quot;: 23.45},
+    {&quot;wing_k&quot;: 3, &quot;pe_strike&quot;: 25200.0, &quot;ce_strike&quot;: 25500.0, &quot;pe_close&quot;: 10.25, &quot;ce_close&quot;: 13.15},
+    {&quot;wing_k&quot;: 4, &quot;pe_strike&quot;: 25150.0, &quot;ce_strike&quot;: 25550.0, &quot;pe_close&quot;: 6.25, &quot;ce_close&quot;: 6.65},
+    {&quot;wing_k&quot;: 5, &quot;pe_strike&quot;: 25100.0, &quot;ce_strike&quot;: 25600.0, &quot;pe_close&quot;: 4.3, &quot;ce_close&quot;: 3.45},
+    {&quot;wing_k&quot;: 6, &quot;pe_strike&quot;: 25050.0, &quot;ce_strike&quot;: 25650.0, &quot;pe_close&quot;: 3.1, &quot;ce_close&quot;: 1.95},
+    {&quot;wing_k&quot;: 7, &quot;pe_strike&quot;: 25000.0, &quot;ce_strike&quot;: 25700.0, &quot;pe_close&quot;: 2.4, &quot;ce_close&quot;: 1.2},
+    {&quot;wing_k&quot;: 8, &quot;pe_strike&quot;: 24950.0, &quot;ce_strike&quot;: 25750.0, &quot;pe_close&quot;: 1.9, &quot;ce_close&quot;: 0.85},
+    {&quot;wing_k&quot;: 9, &quot;pe_strike&quot;: 24900.0, &quot;ce_strike&quot;: 25800.0, &quot;pe_close&quot;: 1.65, &quot;ce_close&quot;: 0.75},
+    {&quot;wing_k&quot;: 10, &quot;pe_strike&quot;: 24850.0, &quot;ce_strike&quot;: 25850.0, &quot;pe_close&quot;: 1.5, &quot;ce_close&quot;: 0.65}
+  ]
+}</pre>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 10:00:00&quot;,
+  &quot;action&quot;: &quot;enter&quot;,
+  &quot;reason&quot;: &quot;enter&quot;,
+  &quot;wing_k&quot;: 1,
+  &quot;entry&quot;: {
+    &quot;pe_strike&quot;: 25300.0,
+    &quot;ce_strike&quot;: 25400.0,
+    &quot;entry_pe&quot;: 27.2,
+    &quot;entry_ce&quot;: 40.45
+  },
+  &quot;p90&quot;: 0.833487215340728,
+  &quot;p120&quot;: 0.8789685559375516,
+  &quot;thr&quot;: 0.75
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 5: hold between 5m bars</h2>
+<p>&nbsp;</p>
+<p>Send <code>entry</code> on every call while the trade is open.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>:</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;datetime&quot;: &quot;2026-11-17 10:01:00&quot;,
+  &quot;expiry&quot;: &quot;2026-11-17&quot;,
+  &quot;spot_close&quot;: 25367.1,
+  &quot;spot_high&quot;: 25371.75,
+  &quot;spot_low&quot;: 25363.55,
+  &quot;vix_close&quot;: 15.02,
+  &quot;wings&quot;: [
+    {&quot;wing_k&quot;: 0, &quot;pe_strike&quot;: 25350.0, &quot;ce_strike&quot;: 25350.0, &quot;pe_close&quot;: 42.55, &quot;ce_close&quot;: 67.2},
+    {&quot;wing_k&quot;: 1, &quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25400.0, &quot;pe_close&quot;: 26.3, &quot;ce_close&quot;: 41.7},
+    {&quot;wing_k&quot;: 2, &quot;pe_strike&quot;: 25250.0, &quot;ce_strike&quot;: 25450.0, &quot;pe_close&quot;: 15.85, &quot;ce_close&quot;: 24.0},
+    {&quot;wing_k&quot;: 3, &quot;pe_strike&quot;: 25200.0, &quot;ce_strike&quot;: 25500.0, &quot;pe_close&quot;: 10.1, &quot;ce_close&quot;: 13.2},
+    {&quot;wing_k&quot;: 4, &quot;pe_strike&quot;: 25150.0, &quot;ce_strike&quot;: 25550.0, &quot;pe_close&quot;: 6.2, &quot;ce_close&quot;: 6.6},
+    {&quot;wing_k&quot;: 5, &quot;pe_strike&quot;: 25100.0, &quot;ce_strike&quot;: 25600.0, &quot;pe_close&quot;: 4.3, &quot;ce_close&quot;: 3.45},
+    {&quot;wing_k&quot;: 6, &quot;pe_strike&quot;: 25050.0, &quot;ce_strike&quot;: 25650.0, &quot;pe_close&quot;: 3.1, &quot;ce_close&quot;: 1.9},
+    {&quot;wing_k&quot;: 7, &quot;pe_strike&quot;: 25000.0, &quot;ce_strike&quot;: 25700.0, &quot;pe_close&quot;: 2.45, &quot;ce_close&quot;: 1.25},
+    {&quot;wing_k&quot;: 8, &quot;pe_strike&quot;: 24950.0, &quot;ce_strike&quot;: 25750.0, &quot;pe_close&quot;: 2.0, &quot;ce_close&quot;: 0.85},
+    {&quot;wing_k&quot;: 9, &quot;pe_strike&quot;: 24900.0, &quot;ce_strike&quot;: 25800.0, &quot;pe_close&quot;: 1.7, &quot;ce_close&quot;: 0.7},
+    {&quot;wing_k&quot;: 10, &quot;pe_strike&quot;: 24850.0, &quot;ce_strike&quot;: 25850.0, &quot;pe_close&quot;: 1.5, &quot;ce_close&quot;: 0.6}
+  ],
+  &quot;entry&quot;: {&quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25400.0, &quot;entry_pe&quot;: 27.2, &quot;entry_ce&quot;: 40.45}
+}</pre>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 10:01:00&quot;,
+  &quot;action&quot;: &quot;hold&quot;,
+  &quot;reason&quot;: &quot;stored&quot;
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 6: hold on a 5m bar</h2>
+<p>&nbsp;</p>
+<p>The stop loss is checked and <code>return_pct</code> is reported.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>: the same body for <code>2026-11-17 10:05:00</code> with <code>entry</code>.</p>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 10:05:00&quot;,
+  &quot;action&quot;: &quot;hold&quot;,
+  &quot;reason&quot;: &quot;hold&quot;,
+  &quot;return_pct&quot;: -0.0152
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 7: path check</h2>
+<p>&nbsp;</p>
+<p><code>p_path</code> is below 0.45, so an exit is scheduled for <code>exit_at</code>.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>: the same body for <code>2026-11-17 12:00:00</code> with <code>entry</code>.</p>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 12:00:00&quot;,
+  &quot;action&quot;: &quot;hold&quot;,
+  &quot;reason&quot;: &quot;hold&quot;,
+  &quot;return_pct&quot;: -1.7282,
+  &quot;p_path&quot;: 0.055859169842181804,
+  &quot;exit_at&quot;: &quot;2026-11-17 13:00:00&quot;
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 8: exit</h2>
+<p>&nbsp;</p>
+<p>Close the trade and stop sending <code>entry</code>.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>:</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;datetime&quot;: &quot;2026-11-17 13:00:00&quot;,
+  &quot;expiry&quot;: &quot;2026-11-17&quot;,
+  &quot;spot_close&quot;: 25445.45,
+  &quot;spot_high&quot;: 25453.65,
+  &quot;spot_low&quot;: 25443.75,
+  &quot;vix_close&quot;: 15.47,
+  &quot;wings&quot;: [
+    {&quot;wing_k&quot;: 0, &quot;pe_strike&quot;: 25450.0, &quot;ce_strike&quot;: 25450.0, &quot;pe_close&quot;: 41.25, &quot;ce_close&quot;: 43.5},
+    {&quot;wing_k&quot;: 1, &quot;pe_strike&quot;: 25400.0, &quot;ce_strike&quot;: 25500.0, &quot;pe_close&quot;: 22.35, &quot;ce_close&quot;: 22.95},
+    {&quot;wing_k&quot;: 2, &quot;pe_strike&quot;: 25350.0, &quot;ce_strike&quot;: 25550.0, &quot;pe_close&quot;: 11.1, &quot;ce_close&quot;: 10.5},
+    {&quot;wing_k&quot;: 3, &quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25600.0, &quot;pe_close&quot;: 5.5, &quot;ce_close&quot;: 4.65},
+    {&quot;wing_k&quot;: 4, &quot;pe_strike&quot;: 25250.0, &quot;ce_strike&quot;: 25650.0, &quot;pe_close&quot;: 2.85, &quot;ce_close&quot;: 2.1},
+    {&quot;wing_k&quot;: 5, &quot;pe_strike&quot;: 25200.0, &quot;ce_strike&quot;: 25700.0, &quot;pe_close&quot;: 1.95, &quot;ce_close&quot;: 1.3},
+    {&quot;wing_k&quot;: 6, &quot;pe_strike&quot;: 25150.0, &quot;ce_strike&quot;: 25750.0, &quot;pe_close&quot;: 1.4, &quot;ce_close&quot;: 0.9},
+    {&quot;wing_k&quot;: 7, &quot;pe_strike&quot;: 25100.0, &quot;ce_strike&quot;: 25800.0, &quot;pe_close&quot;: 1.2, &quot;ce_close&quot;: 0.8},
+    {&quot;wing_k&quot;: 8, &quot;pe_strike&quot;: 25050.0, &quot;ce_strike&quot;: 25850.0, &quot;pe_close&quot;: 1.1, &quot;ce_close&quot;: 0.65},
+    {&quot;wing_k&quot;: 9, &quot;pe_strike&quot;: 25000.0, &quot;ce_strike&quot;: 25900.0, &quot;pe_close&quot;: 1.0, &quot;ce_close&quot;: 0.55},
+    {&quot;wing_k&quot;: 10, &quot;pe_strike&quot;: 24950.0, &quot;ce_strike&quot;: 25950.0, &quot;pe_close&quot;: 0.95, &quot;ce_close&quot;: 0.55}
+  ],
+  &quot;entry&quot;: {&quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25400.0, &quot;entry_pe&quot;: 27.2, &quot;entry_ce&quot;: 40.45}
+}</pre>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 13:00:00&quot;,
+  &quot;action&quot;: &quot;exit&quot;,
+  &quot;reason&quot;: &quot;path_exit&quot;,
+  &quot;entry&quot;: {
+    &quot;pe_strike&quot;: 25300.0,
+    &quot;ce_strike&quot;: 25400.0,
+    &quot;entry_pe&quot;: 27.2,
+    &quot;entry_ce&quot;: 40.45
+  },
+  &quot;return_pct&quot;: -0.3491,
+  &quot;p_path&quot;: 0.055859169842181804,
+  &quot;exit_pe&quot;: 5.5,
+  &quot;exit_ce&quot;: 73.5
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 9: second entry</h2>
+<p>&nbsp;</p>
+<p>The 15-minute cooldown has passed and 13:15 is the last entry clock.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>: the same body for <code>2026-11-17 13:15:00</code> without <code>entry</code>.</p>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 13:15:00&quot;,
+  &quot;action&quot;: &quot;enter&quot;,
+  &quot;reason&quot;: &quot;enter&quot;,
+  &quot;wing_k&quot;: 1,
+  &quot;entry&quot;: {
+    &quot;pe_strike&quot;: 25350.0,
+    &quot;ce_strike&quot;: 25450.0,
+    &quot;entry_pe&quot;: 20.25,
+    &quot;entry_ce&quot;: 18.3
+  },
+  &quot;p90&quot;: 0.7993381385544637,
+  &quot;p120&quot;: 0.881314997068374,
+  &quot;thr&quot;: 0.75
+}</pre>
+<p>&nbsp;</p>
+<h2>Example 10: last call at 15:15</h2>
+<p>&nbsp;</p>
+<p>Any trade still open is closed on this call.</p>
+<p>&nbsp;</p>
+<p>Input <code>POST /decide</code>:</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;datetime&quot;: &quot;2026-11-17 15:15:00&quot;,
+  &quot;expiry&quot;: &quot;2026-11-17&quot;,
+  &quot;spot_close&quot;: 25413.0,
+  &quot;spot_high&quot;: 25413.0,
+  &quot;spot_low&quot;: 25413.0,
+  &quot;vix_close&quot;: 15.54,
+  &quot;wings&quot;: [
+    {&quot;wing_k&quot;: 0, &quot;pe_strike&quot;: 25400.0, &quot;ce_strike&quot;: 25400.0, &quot;pe_close&quot;: 7.75, &quot;ce_close&quot;: 44.0},
+    {&quot;wing_k&quot;: 1, &quot;pe_strike&quot;: 25350.0, &quot;ce_strike&quot;: 25450.0, &quot;pe_close&quot;: 1.35, &quot;ce_close&quot;: 15.45},
+    {&quot;wing_k&quot;: 2, &quot;pe_strike&quot;: 25300.0, &quot;ce_strike&quot;: 25500.0, &quot;pe_close&quot;: 0.6, &quot;ce_close&quot;: 3.9},
+    {&quot;wing_k&quot;: 3, &quot;pe_strike&quot;: 25250.0, &quot;ce_strike&quot;: 25550.0, &quot;pe_close&quot;: 0.5, &quot;ce_close&quot;: 1.2},
+    {&quot;wing_k&quot;: 4, &quot;pe_strike&quot;: 25200.0, &quot;ce_strike&quot;: 25600.0, &quot;pe_close&quot;: 0.35, &quot;ce_close&quot;: 0.6},
+    {&quot;wing_k&quot;: 5, &quot;pe_strike&quot;: 25150.0, &quot;ce_strike&quot;: 25650.0, &quot;pe_close&quot;: 0.25, &quot;ce_close&quot;: 0.35},
+    {&quot;wing_k&quot;: 6, &quot;pe_strike&quot;: 25100.0, &quot;ce_strike&quot;: 25700.0, &quot;pe_close&quot;: 0.2, &quot;ce_close&quot;: 0.2},
+    {&quot;wing_k&quot;: 7, &quot;pe_strike&quot;: 25050.0, &quot;ce_strike&quot;: 25750.0, &quot;pe_close&quot;: 0.15, &quot;ce_close&quot;: 0.2},
+    {&quot;wing_k&quot;: 8, &quot;pe_strike&quot;: 25000.0, &quot;ce_strike&quot;: 25800.0, &quot;pe_close&quot;: 0.15, &quot;ce_close&quot;: 0.15},
+    {&quot;wing_k&quot;: 9, &quot;pe_strike&quot;: 24950.0, &quot;ce_strike&quot;: 25850.0, &quot;pe_close&quot;: 0.15, &quot;ce_close&quot;: 0.15},
+    {&quot;wing_k&quot;: 10, &quot;pe_strike&quot;: 24900.0, &quot;ce_strike&quot;: 25900.0, &quot;pe_close&quot;: 0.1, &quot;ce_close&quot;: 0.15}
+  ],
+  &quot;entry&quot;: {&quot;pe_strike&quot;: 25350.0, &quot;ce_strike&quot;: 25450.0, &quot;entry_pe&quot;: 20.25, &quot;entry_ce&quot;: 18.3}
+}</pre>
+<p>&nbsp;</p>
+<p>Output (HTTP 200):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: true,
+  &quot;datetime&quot;: &quot;2026-11-17 15:15:00&quot;,
+  &quot;action&quot;: &quot;exit&quot;,
+  &quot;reason&quot;: &quot;path_exit&quot;,
+  &quot;entry&quot;: {
+    &quot;pe_strike&quot;: 25350.0,
+    &quot;ce_strike&quot;: 25450.0,
+    &quot;entry_pe&quot;: 20.25,
+    &quot;entry_ce&quot;: 18.3
+  },
+  &quot;return_pct&quot;: 0.6203,
+  &quot;p_path&quot;: 0.42312345828781245,
+  &quot;exit_pe&quot;: 1.35,
+  &quot;exit_ce&quot;: 15.45
+}</pre>
+<p>&nbsp;</p>
+<h2>Errors</h2>
+<p>&nbsp;</p>
+<h3><code>/decide</code> before <code>/models/load</code></h3>
+<p>&nbsp;</p>
+<p>Output (HTTP 400):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: false,
+  &quot;error&quot;: &quot;POST /models/load with {\&quot;model_upload\&quot;: true} first&quot;
+}</pre>
+<p>&nbsp;</p>
+<h3><code>/decide</code> before <code>/session/prepare</code></h3>
+<p>&nbsp;</p>
+<p>Output (HTTP 400):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: false,
+  &quot;error&quot;: &quot;POST /session/prepare is mandatory before /decide&quot;
+}</pre>
+<p>&nbsp;</p>
+<h3><code>/decide</code> outside 09:15–15:15</h3>
+<p>&nbsp;</p>
+<p>Output (HTTP 400):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: false,
+  &quot;error&quot;: &quot;datetime 15:16 outside 09:15-15:15&quot;
+}</pre>
+<p>&nbsp;</p>
+<h3>09:15 minute missing</h3>
+<p>&nbsp;</p>
+<p>Output (HTTP 400):</p>
+<p>&nbsp;</p>
+<pre>{
+  &quot;ok&quot;: false,
+  &quot;error&quot;: &quot;spot@09:15 missing: call /decide every minute from 09:15&quot;
+}</pre>
+<p>&nbsp;</p>
+<h2>Responses</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>action</th>
+<th>reason</th>
+<th>Meaning</th>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>warmup</td>
+<td>Before 09:45; minute stored</td>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>stored</td>
+<td>Not an entry clock; minute stored</td>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>andgate_not_met</td>
+<td>p120 below the week&#x27;s threshold</td>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>picked_wing_not_allowed</td>
+<td>Best wing is outside the week&#x27;s wing set</td>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>sess_break, roll15_break, sr_mins_15</td>
+<td>Blocked by a trend filter</td>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>in_cooldown_period, max_entries_reached</td>
+<td>Daily limits</td>
+</tr>
+<tr>
+<td>no_entry</td>
+<td>no_exact_wings</td>
+<td>None of wings 0–4 were in the request</td>
+</tr>
+<tr>
+<td>enter</td>
+<td>enter</td>
+<td>Open the trade and keep entry</td>
+</tr>
+<tr>
+<td>hold</td>
+<td>stored</td>
+<td>Between 5m bars; minute stored</td>
+</tr>
+<tr>
+<td>hold</td>
+<td>hold</td>
+<td>Stay in the trade. exit_at appears once a path exit is scheduled</td>
+</tr>
+<tr>
+<td>exit</td>
+<td>stop_loss_5m, path_exit, hold_to_last_path</td>
+<td>Close the trade</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>A <code>warning</code> field means a path check could not be scored; it is retried on the next 5m bar.</p>
+<p>&nbsp;</p>
+<h2>Endpoints</h2>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Role</th>
+</tr>
+<tr>
+<td>GET</td>
+<td>/health</td>
+<td>Loaded week, mode and session</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/strategy/config</td>
+<td>Strategy settings and threshold status</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/models/load</td>
+<td>Load one week&#x27;s three models, threshold and wing set</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/session/prepare</td>
+<td>Prepare the trading day</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/session/reset</td>
+<td>Prepare and wipe the day&#x27;s trades</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/session/status</td>
+<td>Session state and stored minutes</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/decide</td>
+<td>Store the minute and enter, hold or exit</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/trade/force_flat</td>
+<td>Clear the open trade</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/data/source</td>
+<td>Data mode, thresholds and schedule</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/data/daily/status</td>
+<td>Scheduled jobs, next runs and last daily result</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/train/validate</td>
+<td>Check the training setup</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/train/validate_thr</td>
+<td>Check the threshold setup</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/train/weekly</td>
+<td>Manual weekly train and fine-tune</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/train/weekly/status</td>
+<td>Last weekly run</td>
+</tr>
+<tr>
+<td>POST</td>
+<td>/finetune/weekly</td>
+<td>Manual threshold and wing-set fine-tune</td>
+</tr>
+<tr>
+<td>GET</td>
+<td>/finetune/weekly/status</td>
+<td>Last fine-tune and a week&#x27;s parameters</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<h2>Scheduled jobs (IST)</h2>
+<p>&nbsp;</p>
+<p>Jobs start with the API under <code>python app.py</code> and gunicorn. One process holds the scheduler lock. Each job runs 30 minutes after the matching directional API job and waits if that job is still running.</p>
+<p>&nbsp;</p>
+<table>
+<tr>
+<th>Job</th>
+<th>When</th>
+<th>What it does</th>
+</tr>
+<tr>
+<td>daily_eod</td>
+<td>Mon–Fri 18:30</td>
+<td>Appends new minutes to NIFTY_OPTION_PROCESSED_{year}, labels every missing day in the strangle target and rebuilds strangle_wing_winrate_120m.parquet. Skips NSE holidays</td>
+</tr>
+<tr>
+<td>weekly_train</td>
+<td>Sunday 19:00</td>
+<td>Catches up data through Friday, trains the three models for next Monday&#x27;s week, then fine-tunes that week&#x27;s threshold and wing set</td>
+</tr>
+</table>
+<p>&nbsp;</p>
+<p>Raw data is fetched and promoted at 17:30 by the separate data-fetch API (port 8103).</p>
+<p>&nbsp;</p>
+<h3>Daily job</h3>
+<p>&nbsp;</p>
+<li>Target folder: <code>data/features/v1/nifty/target_variable_strangle_pnl_90_120_hourly_1515_0930_1430</code>.</li>
+<li>A missed day is caught up on the next run. A day that already succeeded is not rerun.</li>
+<li>Logs: <code>data/api_logs/v1/nifty/strangle_sell/daily_data/</code> and <code>.../strangle_sell/eod_data/</code>.</li>
+<p>&nbsp;</p>
+<pre>python daily_data_jobs.py --step eod [--date YYYY-MM-DD] [--force]
+python daily_data_jobs.py --check-calendar --date YYYY-MM-DD
+python daily_data_jobs.py --status
+python eod_data_jobs.py --status</pre>
+<p>&nbsp;</p>
+<h3>Weekly training and fine-tune</h3>
+<p>&nbsp;</p>
+<p>1. Checks that raw option, spot and VIX data cover the week just finished.</p>
+<p>2. Catches up processed data, target, win rate and the entry and path feature files.</p>
+<p>3. Trains any missing weeks with <code>training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb</code>.</p>
+<p>4. Runs <code>weekly_finetune_job.py</code> for the same week and saves the threshold and wing set to <code>data/live_feed/v1/nifty/strangle_3model_dyn_wing0_weekly/weekly_params.parquet</code>.</p>
+<p>&nbsp;</p>
+<p>Fine-tune runs only after training succeeds. Run records are in <code>data/live_feed/v1/nifty/strangle_weekly_train_runs/</code>.</p>
+<p>&nbsp;</p>
+<pre>python weekly_train_job.py --dry-run
+python weekly_train_job.py
+python weekly_finetune_job.py --oot-monday 2027-01-04
+python train_models_backlog.py --plan-only
+python validate_train_pipeline.py
+python validate_thr_pipeline.py</pre>
+<p>&nbsp;</p>
+<p><code>POST /train/weekly</code> is a dry run unless the body has <code>&quot;execute_notebook&quot;: true</code>.</p>
+<p>&nbsp;</p>
+<h2>Testing</h2>
+<p>&nbsp;</p>
+<pre>python smoke_test.py   # against a running local API
+python test_local_api_full.py --inprocess --n 5
+python test_live_hybrid_day.py 2026-12-23   # against a running API, needs an expiry Upstox still lists</pre>
+<p>&nbsp;</p>
+<p>Rebuild the Word copies with <code>python _md_to_doc.py</code>.</p>
 </body></html>

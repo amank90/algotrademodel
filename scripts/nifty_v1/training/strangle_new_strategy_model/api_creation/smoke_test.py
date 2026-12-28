@@ -71,31 +71,22 @@ def main() -> None:
     code, dec = post(
         "/decide",
         {
-            "mode": "entry",
             "datetime": f"{trade_date} 10:00:00",
             "expiry": expiry,
             "spot_close": 24000.0,
-            "candidates": [
+            "vix_close": 15.0,
+            "wings": [
                 {
                     "wing_k": 1,
                     "pe_strike": 23950,
                     "ce_strike": 24050,
                     "pe_close": 100.0,
                     "ce_close": 100.0,
-                    "spot_close": 24000.0,
-                    "p120": 0.95,
-                    "broke_sess_high": 0,
-                    "broke_sess_low": 0,
-                    "broke_roll15_high": 0,
-                    "broke_roll15_low": 0,
-                    "mins_below_support_15": 0,
-                    "mins_above_resist_15": 0,
                 }
             ],
         },
     )
-    res = (dec.get("result") or {})
-    print("  ", code, res.get("action"), res.get("reason") or res.get("exit_reason"), dec.get("error"))
+    print("  ", code, dec.get("action"), dec.get("reason"), dec.get("error"))
     print("done")
 
 
