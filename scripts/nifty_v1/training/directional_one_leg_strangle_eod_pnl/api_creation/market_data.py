@@ -34,6 +34,27 @@ TARGET_STEM = "NIFTY_TARGET_DIR_BUY_ONE_LEG_NEXT_NEAREST_10_15_20_30M_0945_1400"
 _SPOT: pd.DataFrame | None = None
 _VIX: pd.DataFrame | None = None
 _WINRATE: pd.DataFrame | None = None
+_STAMPS: dict[str, tuple] = {}
+
+
+def _stamp(paths) -> tuple:
+    out = []
+    for p in paths:
+        try:
+            st = Path(p).stat()
+            out.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    return tuple(out)
+
+
+def _fresh(name: str, paths) -> bool:
+    """True while the cached copy still matches the files on disk."""
+    now = _stamp(paths)
+    if _STAMPS.get(name) == now:
+        return True
+    _STAMPS[name] = now
+    return False
 
 
 def _india_vix_dirs(repo: Path) -> list[Path]:
@@ -65,10 +86,10 @@ def _discover_india_vix_files(repo: Path) -> list[Path]:
 
 def load_spot(repo: Path | None = None, *, force: bool = False) -> pd.DataFrame:
     global _SPOT
-    if _SPOT is not None and not force:
-        return _SPOT
     root = repo or REPO_DIR
     fp = root / "data" / "raw_data" / "nifty" / "NIFTY_SPOT.csv"
+    if _fresh("spot", [fp]) and _SPOT is not None and not force:
+        return _SPOT
     if not fp.is_file():
         raise FileNotFoundError(f"NIFTY spot not found: {fp}")
     s = pd.read_csv(fp, parse_dates=["Date"])
@@ -84,11 +105,12 @@ def load_spot(repo: Path | None = None, *, force: bool = False) -> pd.DataFrame:
 
 def load_vix(repo: Path | None = None, *, force: bool = False) -> pd.DataFrame:
     global _VIX
-    if _VIX is not None and not force:
-        return _VIX
     root = repo or REPO_DIR
+    files = _discover_india_vix_files(root)
+    if _fresh("vix", files) and _VIX is not None and not force:
+        return _VIX
     frames: list[pd.DataFrame] = []
-    for fp in _discover_india_vix_files(root):
+    for fp in files:
         raw = pd.read_parquet(fp) if fp.suffix.lower() == ".parquet" else pd.read_csv(fp)
         cols = {c.lower(): c for c in raw.columns}
         dt_col = cols.get("datetime")
@@ -188,7 +210,7 @@ def _prior_session_day(trade_date: date, *, repo: Path | None = None) -> pd.Time
 
 def _atm_strike(spot: float, step: float | None = None) -> float:
     step = float(STRATEGY["strike_step"] if step is None else step)
-    return float(round(float(spot) / step) * step)
+    return float(np.ceil(float(spot) / step - 0.5) * step)
 
 
 def _wing_strike(spot: float, side: str, wing_k: int, step: float | None = None) -> float:
@@ -205,14 +227,15 @@ def _target_path(repo: Path, year: int, quarter: int) -> Path:
 def load_winrate_table(repo: Path | None = None, *, force: bool = False) -> pd.DataFrame:
     """Full (TradeDate, side, wing_k) winrate table — same formula as combine build_winrate."""
     global _WINRATE
-    if _WINRATE is not None and not force:
-        return _WINRATE
     root = repo or REPO_DIR
     tdir = root / TARGET_DIR_REL
     if not tdir.is_dir():
         raise FileNotFoundError(f"target dir missing: {tdir}")
+    files = sorted(tdir.glob(f"{TARGET_STEM}_*_Q*_1m.parquet"))
+    if _fresh("winrate", files) and _WINRATE is not None and not force:
+        return _WINRATE
     frames: list[pd.DataFrame] = []
-    for fp in sorted(tdir.glob(f"{TARGET_STEM}_*_Q*_1m.parquet")):
+    for fp in files:
         cols_base = ["Datetime", "TradeDate", "side", "wing_k"]
         ret_col = None
         df = None
@@ -246,7 +269,7 @@ def load_winrate_table(repo: Path | None = None, *, force: bool = False) -> pd.D
             )
         parts.append(g)
     out = pd.concat(parts, ignore_index=True)
-    _WINRATE = out[["TradeDate", "side", "wing_k", "wing_winrate_3d", "wing_winrate_7d"]]
+    _WINRATE = out[["TradeDate", "side", "wing_k", "win", "wing_winrate_3d", "wing_winrate_7d"]]
     return _WINRATE
 
 
@@ -256,11 +279,20 @@ def build_wing_winrates(trade_date: date, *, repo: Path | None = None) -> list[d
     td = pd.Timestamp(trade_date).normalize()
     day = wr.loc[wr["TradeDate"] == td]
     if day.empty:
-        # If trade_date not in targets yet, take last available row per (side, wing_k) before td
-        hist = wr.loc[wr["TradeDate"] < td]
+        # Live day: no target row yet, so average the latest completed sessions.
+        hist = wr.loc[wr["TradeDate"] < td].sort_values("TradeDate")
         if hist.empty:
             return []
-        day = hist.sort_values("TradeDate").groupby(["side", "wing_k"], as_index=False).tail(1)
+        rows = []
+        for (side, k), g in hist.groupby(["side", "wing_k"], sort=False):
+            row = {"side": side, "wing_k": k}
+            for window in (3, 7):
+                last = g["win"].tail(window)
+                row[f"wing_winrate_{window}d"] = (
+                    float(last.mean()) if len(last) >= max(1, window // 2) else float("nan")
+                )
+            rows.append(row)
+        day = pd.DataFrame(rows)
     out: list[dict[str, Any]] = []
     for _, r in day.iterrows():
         out.append(

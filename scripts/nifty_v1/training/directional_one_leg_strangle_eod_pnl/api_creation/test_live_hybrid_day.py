@@ -4,8 +4,8 @@ Usage (API already running):
   python test_live_hybrid_day.py 2026-12-23
 
 The only argument is the trade date. The script finds the local API on
-8101 (server) or 8088 (local Flask), loads that week's model, feeds raw
-minutes, and calls /decide from 09:45 through 14:00.
+8101 (server) or 8088 (local Flask), loads that week's model and calls
+/decide every minute from 09:15 through 14:15.
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def _raw_day(day: pd.Timestamp) -> pd.DataFrame:
         columns=["Datetime", "ExpiryDate", "StrikePrice", "CE/PE", "Close"],
         filters=[
             ("Datetime", ">=", pd.Timestamp(f"{day.date()} 09:15")),
-            ("Datetime", "<=", pd.Timestamp(f"{day.date()} 14:00")),
+            ("Datetime", "<=", pd.Timestamp(f"{day.date()} 14:15")),
         ],
     )
     opt = table.to_pandas()
@@ -132,7 +132,7 @@ def build_minutes(day: str, expiry: str, spot: pd.DataFrame, vix: pd.DataFrame, 
     exp = pd.Timestamp(expiry)
     book = opt.loc[opt["ExpiryDate"] == exp]
     minutes: dict[str, dict] = {}
-    for ts in pd.date_range(f"{day} 09:15", f"{day} 14:00", freq="min"):
+    for ts in pd.date_range(f"{day} 09:15", f"{day} 14:15", freq="min"):
         try:
             srow = _row_at(spot_i, ts)
             vrow = _row_at(vix_i, ts)
@@ -168,18 +168,6 @@ def build_minutes(day: str, expiry: str, spot: pd.DataFrame, vix: pd.DataFrame, 
             "wings": wings,
         }
     return minutes
-
-
-def _traded_wing(payload: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any] | None:
-    side = str(entry.get("side") or "").upper()
-    wing_k = int(entry["wing_k"])
-    strike = float(entry["strike"])
-    for wing in payload.get("wings") or []:
-        if str(wing.get("side")).upper() == side and int(wing.get("wing_k")) == wing_k:
-            return wing
-        if str(wing.get("side")).upper() == side and float(wing.get("strike")) == strike:
-            return wing
-    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -218,32 +206,12 @@ def main(argv: list[str] | None = None) -> int:
     if code != 200 or not loaded.get("ok"):
         return 1
 
-    morning_fail = 0
-    for ts in pd.date_range(f"{day} 09:15", f"{day} 09:44", freq="min"):
-        payload = minutes.get(str(ts))
-        if payload is None or not payload["wings"]:
-            morning_fail += 1
-            print("morning skip", ts, flush=True)
-            continue
-        fc, fb = _post(base, "/feed/minute", payload)
-        if fc != 200:
-            morning_fail += 1
-            print("morning feed fail", ts, fb.get("error"), flush=True)
-
     code, prep = _post(
         base,
         "/session/prepare",
         {"trade_date": day, "expiry": expiry, "reset_entries": True},
     )
-    hyd = prep.get("disk_hydrate") or {}
-    print(
-        "prepare",
-        code,
-        prep.get("error"),
-        hyd.get("morning_source"),
-        hyd.get("spot_0916"),
-        flush=True,
-    )
+    print("prepare", code, prep.get("error"), prep.get("live_inputs"), flush=True)
     if code != 200 or not prep.get("ok"):
         return 1
 
@@ -252,83 +220,32 @@ def main(argv: list[str] | None = None) -> int:
     events: list[dict[str, Any]] = []
     fails: list[dict[str, Any]] = []
     entry: dict[str, Any] | None = None
-    stamps = [str(ts) for ts in pd.date_range(f"{day} 09:45", f"{day} 14:00", freq="min")]
+    stamps = [str(ts) for ts in pd.date_range(f"{day} 09:15", f"{day} 14:15", freq="min")]
     n_decide = 0
     for i, key in enumerate(stamps):
         payload = minutes.get(key)
         if payload is None:
             fails.append({"datetime": key, "step": "data", "error": "spot/vix minute missing"})
             continue
-        if not payload["wings"] and entry is None:
-            fails.append({"datetime": key, "step": "data", "error": "no exact wings"})
-            continue
-        fc, fb = _post(base, "/feed/minute", payload)
-        if fc != 200:
-            fails.append({"datetime": key, "step": "feed", "error": fb.get("error") or fb})
-            continue
-        if entry is None:
-            dc, db = _post(base, "/decide", {**payload, "mode": "auto"})
-        else:
-            wing = _traded_wing(payload, entry)
-            if wing is None:
-                fails.append({"datetime": key, "step": "decide", "error": "traded wing missing"})
-                continue
-            dc, db = _post(
-                base,
-                "/decide",
-                {
-                    "mode": "auto",
-                    "datetime": key,
-                    "expiry": expiry,
-                    "spot_close": payload["spot_close"],
-                    "spot_high": payload["spot_high"],
-                    "spot_low": payload["spot_low"],
-                    "vix_close": payload["vix_close"],
-                    "entry_details": entry,
-                    "wings": [wing],
-                },
-            )
+        body = payload if entry is None else {**payload, "entry": entry}
+        dc, db = _post(base, "/decide", body)
         n_decide += 1
         if dc != 200 or not db.get("ok"):
             fails.append({"datetime": key, "step": "decide", "error": db.get("error") or db})
             continue
-        res = db.get("result") or {}
-        action = str(res.get("action"))
+        action = str(db.get("action"))
         actions[action] += 1
-        if res.get("reason"):
-            reasons[str(res.get("reason"))] += 1
-        if res.get("exit_reason"):
-            reasons["exit:" + str(res.get("exit_reason"))] += 1
+        reasons[f"{action}:{db.get('reason')}"] += 1
         if action == "enter":
-            entry = res.get("entry_details") or db.get("entry_details")
-            events.append(
-                {
-                    "datetime": key,
-                    "action": "enter",
-                    "side": res.get("side"),
-                    "wing_k": res.get("wing_k"),
-                    "strike": res.get("strike"),
-                    "entry_premium": res.get("entry_premium"),
-                    "feature_source": db.get("feature_source"),
-                }
-            )
-            print("ENTER", key, res.get("side"), res.get("wing_k"), res.get("strike"), flush=True)
+            entry = db["entry"]
+            events.append(db)
+            print("ENTER", key, entry, db.get("wing_k"), flush=True)
         elif action == "exit":
-            events.append(
-                {
-                    "datetime": key,
-                    "action": "exit",
-                    "exit_reason": res.get("exit_reason"),
-                    "premium_return_pct": res.get("premium_return_pct"),
-                }
-            )
-            print("EXIT", key, res.get("exit_reason"), res.get("premium_return_pct"), flush=True)
+            events.append(db)
+            print("EXIT", key, db.get("reason"), db.get("return_pct"), flush=True)
             entry = None
         if (i + 1) % 30 == 0 or i + 1 == len(stamps):
-            print(
-                f"replay {i + 1}/{len(stamps)} action={action} entries={db.get('entries_today')}",
-                flush=True,
-            )
+            print(f"replay {i + 1}/{len(stamps)} action={action}", flush=True)
 
     report = {
         "api": "directional_buy",
@@ -338,8 +255,6 @@ def main(argv: list[str] | None = None) -> int:
         "expiry": expiry,
         "prediction_data_mode": "live_hybrid",
         "prepare_ok": True,
-        "morning_source": hyd.get("morning_source"),
-        "morning_feed_fails": morning_fail,
         "n_decide": n_decide,
         "n_fail": len(fails),
         "fails": fails[:20],

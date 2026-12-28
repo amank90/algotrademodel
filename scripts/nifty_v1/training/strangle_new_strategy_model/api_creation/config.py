@@ -1,4 +1,4 @@
-"""Locked week60 + 5m-SL short-strangle API config (from backtest_strangle_month_adaptive_5m_sl)."""
+"""3-model short-strangle API config (from backtest_strangle_3model_dyn_wing0_5m_sl)."""
 from __future__ import annotations
 
 from datetime import time as dt_time
@@ -18,28 +18,27 @@ def find_repo_dir(start: Path | None = None) -> Path:
 REPO_DIR = find_repo_dir()
 MODEL_ROOT = REPO_DIR / "data" / "models" / "v1" / "nifty"
 
-# Entry 120m + path hold models (weekly OOT Monday folders)
+# Entry 90m + entry 120m + path hold models (weekly OOT Monday folders)
+ENTRY90_MODEL_DIR = MODEL_ROOT / "strangle_fwd_binary_lean_0945_1315_5m_y90_rolling_6m"
 ENTRY_MODEL_DIR = MODEL_ROOT / "strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m"
 PATH_MODEL_DIR = MODEL_ROOT / "strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m"
 
-BT_OUT_DIR = (
-    REPO_DIR
-    / "data"
-    / "backtests"
-    / "v1"
-    / "nifty"
-    / "strangle_fwd_path_3model_rolling_6m_month_adaptive_5m_sl"
-)
-THR_PARQUET = BT_OUT_DIR / "thr_week_lb60d_a070_floor075.parquet"
-SCORED_BOOK_DIR = (
-    REPO_DIR
-    / "data"
-    / "backtests"
-    / "v1"
-    / "nifty"
-    / "strangle_fwd_path_3model_rolling_6m_sl_finetune_trend"
-    / "scored_book_trend"
-)
+_NIFTY_BT = REPO_DIR / "data" / "backtests" / "v1" / "nifty"
+# Locked backtest (trade sheet / best_params) the API mirrors
+BT_OUT_DIR = _NIFTY_BT / "strangle_fwd_path_3model_dyn_wing0_rolling_6m_5m_sl"
+# Backtest inputs that seed the weekly fine-tune book on its first run
+BT_BOOK_DIR = _NIFTY_BT / "strangle_fwd_path_3model_explicit_rolling_6m_5m_sl"
+
+# Weekly fine-tune (weekly_finetune_job.py): scored book + per-week thr / wing set
+FINETUNE_DIR = REPO_DIR / "data" / "live_feed" / "v1" / "nifty" / "strangle_3model_dyn_wing0_weekly"
+WEEKLY_PARAMS_PARQUET = FINETUNE_DIR / "weekly_params.parquet"
+THR_PARQUET = WEEKLY_PARAMS_PARQUET
+SCORED_BOOK_DIR = FINETUNE_DIR
+# one row per 15m clock: wing with max min(p90, p120) over wings 0-4
+SCORED_ENTRIES_PARQUET = FINETUNE_DIR / "book_entries.parquet"
+# path steps for book rows with wing 0-4
+SCORED_PATH_STEPS_PARQUET = FINETUNE_DIR / "book_path_steps.parquet"
+FINETUNE_MTM_PKL = FINETUNE_DIR / "mtm_5m_by_contract.pkl"
 
 # Entry features built from NIFTY_OPTION_PROCESSED_* (combine_lean offline).
 # /decide loads these instead of scored-book p120 shortcuts.
@@ -61,31 +60,42 @@ DATA_SOURCE_MODE = "historical_only"
 LIVE_CUTOVER_DATE = None
 WRITE_LIVE_PARQUET_ON_FEED = True
 
-# Prediction: historical replay vs live same-day hybrid
-PREDICTION_DATA_MODE = "historical"  # or "live_hybrid" via /models/load
+# Prediction: live_hybrid (same-day /decide minutes + Upstox OI) or historical replay
+PREDICTION_DATA_MODE = "live_hybrid"  # or "historical" via /models/load
 
-# Weekly train cron (APScheduler). Default OFF. Also: POST /train/weekly.
-WEEKLY_TRAIN_ENABLED = False
-WEEKLY_TRAIN_DAY_OF_WEEK = "sun"  # after week close
-WEEKLY_TRAIN_HOUR = 18
+# ---------------------------------------------------------------------------
+# Schedule (Asia/Kolkata), 30m after the directional API's jobs (18:00 / Sun 18:30):
+#   Mon–Fri 18:30 PROCESSED + target + winrate for that day (daily_data_jobs.py →
+#                 eod_data_jobs.py; no-op on NSE holidays)
+#   Sun     19:00 weekly train for next Monday's OOT week, then weekly fine-tune
+#                 (thr + wing set) (weekly_train_job.py → weekly_finetune_job.py)
+# Schedulers start under `python app.py` and gunicorn (one process holds the lock).
+# Raw data is fetched and promoted (17:30) by the separate data-fetch API.
+# ---------------------------------------------------------------------------
+DATA_FETCH_DIR = REPO_DIR / "algotrademodel" / "niftyspotfutureoptioncurrentdaydatafetchcode_"
+DATA_FETCH_PROMOTE_LOCK = REPO_DIR / "data" / "api_logs" / "v1" / "nifty" / "data_fetch" / "locks" / "promote.lock"
+NSE_HOLIDAY_ENDPOINT = "https://api.upstox.com/v2/market/holidays/"
+SCHEDULER_LOCK_PATH = LIVE_PARQUET_DIR / "scheduler.lock"
+# Directional API jobs share PROCESSED; strangle jobs wait while these are held.
+DIRECTIONAL_DAILY_LOCK = REPO_DIR / "data" / "api_logs" / "v1" / "nifty" / "directional_buy" / "daily_data" / "locks" / "eod.lock"
+DIRECTIONAL_WEEKLY_LOCK = REPO_DIR / "data" / "live_feed" / "v1" / "nifty" / "parquet" / "train_runs" / "weekly_train.lock"
+
+# Weekly train + fine-tune cron (APScheduler). Also: POST /train/weekly.
+WEEKLY_TRAIN_ENABLED = True
+WEEKLY_TRAIN_DAY_OF_WEEK = "sun"  # after week close; trains next Monday's OOT week
+WEEKLY_TRAIN_HOUR = 19
 WEEKLY_TRAIN_MINUTE = 0
 
-# ---------------------------------------------------------------------------
-# EOD data pipelines (Flask APScheduler cron). Default OFF.
-# ---------------------------------------------------------------------------
-# After raw options (+ PROCESSED) for the day are updated:
-# 1) Target/winrate — label latest day into target_variable_strangle_pnl_90_120_...
-#    and rebuild strangle_wing_winrate_120m.parquet (return_120m>0, leak-safe).
-# 2) Thr calibration — week60 calibrated entry probability threshold
-#    (thr_raw grid on prior 60d scored candidates → shrink/floor → thr parquet).
-# Cron: EOD_DATA_* (default Mon–Fri 18:30 Asia/Kolkata). Starts if either flag True.
-EOD_TARGET_WINRATE_ENABLED = False
-EOD_THR_CALIBRATION_ENABLED = False
+# EOD data pipeline (Flask APScheduler cron): append PROCESSED if raw is ahead,
+# label every unlabelled day into target_variable_strangle_pnl_90_120_... and
+# rebuild strangle_wing_winrate_120m.parquet.
+EOD_PROCESSED_ENABLED = True
+EOD_TARGET_WINRATE_ENABLED = True
 EOD_DATA_DAY_OF_WEEK = "mon-fri"
 EOD_DATA_HOUR = 18
 EOD_DATA_MINUTE = 30
 
-# Rolling train notebook (entry120 + path y_exit in one nb)
+# Rolling train notebook (entry90 + entry120 + path y_exit in one nb)
 WEEKLY_PIPELINE_NOTEBOOK = (
     REPO_DIR
     / "algotrademodel"
@@ -98,12 +108,22 @@ WEEKLY_PIPELINE_NOTEBOOK = (
 )
 WEEKLY_TRAIN_ENTRY_GROUP = ENTRY_MODEL_DIR.name
 WEEKLY_TRAIN_PATH_GROUP = PATH_MODEL_DIR.name
-THR_RAW_PARQUET = BT_OUT_DIR / "thr_raw_week_lb60d.parquet"
+THR_RAW_PARQUET = WEEKLY_PARAMS_PARQUET  # thr_raw_week60 column
 BEST_PARAMS_JSON = BT_OUT_DIR / "best_params.json"
 
 # Locked strategy (best_params.json / notebook)
 STRATEGY = {
-    "tag": "b072_a070_lb60_w1234_sr5",
+    "tag": "3model_prepick04_min_dyn_w0_lb60_delta0_w1234_sr5",
+    # Entry: score wings 0-4 with p90 + p120, keep the wing with max
+    # min(p90, p120); it must be in the week's wing set and have p120 >= thr.
+    "wing_pick": "max_min_p90_p120",
+    "wing_universe": (0, 1, 2, 3, 4),
+    # Wings /decide expects each minute; 5-10 are only stored for rolling features.
+    "input_wings": tuple(range(0, 11)),
+    "wings_allow": (1, 2, 3, 4),  # default week wing set
+    "wings_dynamic": (0, 1, 2, 3, 4),  # weeks where wing 0 beat 1-4 over the lookback
+    "wing0_lookback_days": 60,
+    "wing0_min_delta": 0.0,
     "thr_mode": "week_lb60d_shrink_floor",
     "thr_base": 0.72,
     "thr_shrink_a": 0.70,
@@ -114,8 +134,6 @@ STRATEGY = {
     "sl_5m": -4.0,
     "max_entries_per_day": 2,
     "reentry_cooldown_min": 15,
-    "wings_allow": (1, 2, 3, 4),
-    "prefer_lower_wing": True,
     "max_sr_mins_15": 5.0,
     "block_sess_break": True,
     "block_roll15_break": True,
@@ -126,7 +144,8 @@ STRATEGY = {
     "entry_clock_end": dt_time(13, 15),
     "entry_clock_step_min": 15,  # new entries only on :00/:15/:30/:45
     "decide_bar_min": 5,  # exit/SL/path decide only on 5m marks (entry uses 15m)
-    "feed_start": dt_time(9, 45),
+    # Feed is stored from 09:15 so 09:45 entries have 15m/30m rolling inputs.
+    "feed_start": dt_time(9, 15),
     "feed_end": dt_time(15, 15),
     "eod_exit": dt_time(15, 15),
     "slip_entry": 0.5 / 100.0,

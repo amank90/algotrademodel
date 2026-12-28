@@ -1,2666 +1,660 @@
 # Directional buy API testing guide (`:8088` / live `:8101`)
 
-This guide is for the **directional buy** strategy: buy one CE or PE on the **next-nearest** Nifty expiry.
+This document is for the **directional buy** strategy: buy one CE or PE on the **next-nearest** Nifty expiry.
 
-Verified against strategy lock  
-`backtest_andgate_..._tuned_dsp005_tp6_rev005_max2_cd15`  
-(**max 2 entries/day | 15m re-entry cooldown | TP +6% | hold 15m | rev 0.05%**).
+Strategy lock: `backtest_andgate_buy_next_nearest_…_tuned_dsp005_tp6_rev005_max2_cd15`.
 
-**Live VM:** `http://34.93.14.93:8101`  
-**Local Flask:** `http://127.0.0.1:8088`  
-Base URL for the captured examples below: `http://127.0.0.1:8088` (same paths on the live VM).  
-All `/decide` bodies below are **full JSON** (22 wings where required). Matching fixtures also live next to this file as `_postman_*.json`.  
-Each step shows **Input** then the captured live **Output** immediately below (from `_api_scenario_outputs.json`).
+## Server addresses
 
-### Live clock (Asia/Kolkata)
+| Env | Base URL |
+|-----|----------|
+| **Live VM** | `http://34.93.14.93:8101` |
+| Local Flask | `http://127.0.0.1:8088` |
 
-| Time | Call |
-|------|------|
-| **09:30** | `POST /models/load` then `POST /session/prepare` with `"reset_entries": true` |
-| **09:45 → 14:00** | `POST /decide` every minute (`/feed/minute` too in `live_hybrid`) |
-| After **14:00** | `/decide` is outside the API window |
-
-`/decide` accepts `datetime` from **09:45 through 14:00** inclusive. Entry uses the same window.
-
-### Which expiry to pass
-
-Directional buy always uses the **next-nearest** weekly expiry. Pass that date as `expiry`, and send wings from **that** contract. Nifty weekly expiry is Tuesday (holiday → previous trading day).
-
-| Trade date | Day | Nearest | **Pass `expiry`** | Contract |
-|------------|-----|---------|-------------------|----------|
-| 2026-12-21 | Mon | 2026-12-22 | **2026-12-29** | 29 Dec |
-| **2026-12-22** | **Tue expiry** | 2026-12-22 | **2026-12-29** | **29 Dec** |
-| 2026-12-23 | Wed | 2026-12-29 | **2027-01-05** | 5 Jan |
-| 2026-08-12 | Wed | 2026-08-18 | **2026-08-25** | 25 Aug |
-| 2026-08-19 | Wed | 2026-08-25 | **2026-09-01** | 1 Sep |
-
-On **Tuesday 22 Dec 2026**, 22 Dec is itself expiry. Skip that series and use **29 Dec 2026**.
-
-### Wing wire format (raw options — no client greeks)
-
-Entry / feed wings need price only. **Do not pass IV/delta/vega/gamma** — the API strips any client greeks and fills them from:
-
-- **`historical`:** `NIFTY_OPTION_PROCESSED_*` at that minute (fallback: Black–Scholes compute)
-- **`live_hybrid`:** Black–Scholes compute on the fly from `spot_close` + `option_close`
-
-Required per wing: `side`, `wing_k`, `strike` (or `StrikePrice`), `option_close` (or `Close`).  
-`oi` / `volume` are **not required** and are unused by the directional-buy model.  
-Canonical full entry body: `_postman_real_enter.json` (CE+PE `wing_k` 0..10 = **22 wings**).
-
-### Failed entry returns `no_entry`, not `hold`
-
-If `/decide` tries to enter and no trade opens, `result.action` is **`no_entry`**. `hold` is only for an open trade that has not hit TP / rev / 15m yet.
-
-Example: entry attempt at `2026-08-12 14:00` with the 22-wing body in **D8** returns:
-
-```json
-{
-  "action": "no_entry",
-  "reason": "andgate_not_met",
-  "n_candidates": 22,
-  "n_exact_atm_wings": 22,
-  "n_wings_in": 22,
-  "entries_today": 0,
-  "entries_remaining": 2,
-  "max_entries_per_day": 2,
-  "week": "2026-08-10"
-}
-```
-
-Other `no_entry` reasons: `outside_entry_window`, `max_entries_reached`, `in_cooldown_period`, `already_in_trade`.
-
-### Cron jobs (APScheduler)
-
-Timezone **Asia/Kolkata**. Runs under `python app.py` and gunicorn (one process holds `scheduler.lock`). No HTTP trigger for the cron itself (manual: `python daily_data_jobs.py --step eod`, `POST /train/weekly`, …). Status: `GET /data/daily/status`, `GET /data/source` → `scheduler`.
-
-| Job | Flag in `config.py` | Schedule | Does |
-|-----|---------------------|----------|------|
-| `daily_eod` | `EOD_PROCESSED_ENABLED` / `EOD_TARGET_ENABLED` | Mon–Fri **18:00** | Append new raw option minutes into `NIFTY_OPTION_PROCESSED_{year}`; label missing days into `target_variable_directional_buy_one_leg_next_nearest_10_15_20_30m_0945_1400` |
-| `weekly_train` | `WEEKLY_TRAIN_ENABLED` | **Sun 18:30** | Append missing PROCESSED / target / combine through Friday → train next Monday's OOT week into `MODEL_DIR` (`weekly_train_job.py`). |
-
-`daily_eod` skips (log only) on NSE holidays/weekends and is not re-run once it succeeded for the date. Logs: `data/api_logs/v1/nifty/directional_buy/daily_data/`.
-
-The 17:00/17:15/17:30 fetch + promote run in the data-fetch API (`niftyspotfutureoptioncurrentdaydatafetchcode_/data_fetch_api.py`, port 8103), not here.
-
-See `README.md` → **Cron jobs** for full detail.
-
----
-
-## 0) Start server
+Health: `GET http://34.93.14.93:8101/health`
+Gunicorn on the VM must run with **1 worker** (`-w 1`) so load, prepare and decide share the same in-memory session.
 
 ```bash
 cd api_creation
-python app.py                 # local http://127.0.0.1:8088
-# live VM: http://34.93.14.93:8101
+pip install -r requirements.txt
+python app.py   # local :8088
 ```
 
-Use **Postman** `POST` + `Content-Type: application/json`.
+## Daily timeline (IST)
 
-**Do not** re-call `/session/prepare` mid-scenario unless you want a clean day. Same-day prepare keeps `entries_today` unless you send `"reset_entries": true`.
+`POST /models/load` and then `POST /session/prepare` **must** be called before the first `/decide` of the day.
 
-Prefer pasting `entry_details` from each **enter** response into the next **exit** body.
+| Time | What happens |
+|------|--------------|
+| **09:00** (recommended) | `POST /models/load` for this week's models |
+| **09:05** (recommended) | `POST /session/prepare` for today and the next-nearest expiry |
+| **09:15** | First `POST /decide`. Keep calling it **every minute** |
+| 09:15–09:45 | Warm-up: minutes are only stored to build rolling features |
+| **09:46** | First possible entry |
+| 09:46–14:00 | Entry window, checked every minute |
+| **14:00** | Last possible entry |
+| While in a trade | Exit is checked every minute |
+| **14:15** | Last `/decide` and last possible exit (a 14:00 entry held for 15 minutes) |
 
----
+`/decide` accepts `datetime` from **09:15 through 14:15** inclusive. Outside that range it returns HTTP 400.
 
-## Prediction data mode (`POST /models/load`)
+Live entry uses the previous minute's signal. The 09:46 call scores the 09:45 minute and enters at the 09:46 price, so act on an `enter` response straight away.
 
-Set on **model load** (not a separate endpoint). Default from `config.PREDICTION_DATA_MODE` is `historical`.
+## Strategy
 
-| `prediction_data_mode` | When to use | Prepare source | `/decide` features |
-|------------------------|-------------|----------------|--------------------|
-| `"historical"` | These Postman / backtest scenarios | Canonical raw (`NIFTY_SPOT`, VIX, options) | On-the-fly **or** `use_joined_features: true` |
-| `"live_hybrid"` | Production same-day scoring | Priors = historical; same-day morning/intraday = live day parquet from `/feed/minute` | On-the-fly only (joined cache blocked) |
+| Knob | Value |
+|------|-------|
+| AND-gate | 10m, 15m and 20m scores >= 0.60, 30m score >= 0.70 |
+| Direction | CE only if spot is at least 0.05% above its 09:16 value; PE only if at least 0.05% below |
+| Exit | Take profit +6%, adverse spot move of 0.05%, or 15 minutes held |
+| Max entries | 2 per day, with a 15-minute cooldown after each exit |
+| Slippage | 0.5% on each side |
 
-**Historical testing (this guide):**
+Models: `data/models/v1/nifty/one_leg_buy_next_nearest_binary_0945_1400_10_15_20_30m_rolling/<OOT-Monday>/`. One week (4 models) is loaded at a time.
 
-```http
-POST /models/load
-```
+## Upstox token
+
+The API uses Upstox only to fill option prices that `/decide` did not supply. Set `UPSTOX_ACCESS_TOKEN` in the service environment or in a `.env` file in `api_creation/`, the workspace root, or `algotrademodel/fetch_data_script/`.
+
+## 1) Load models — `POST /models/load`
+
+Recommended at **09:00**. Required before `/session/prepare` and `/decide`.
 
 ```json
-{
-  "model_upload": true,
-  "prediction_data_mode": "historical",
-  "week": "2026-08-10"
-}
+{"model_upload": true, "prediction_data_mode": "live_hybrid", "week": "2026-08-10"}
 ```
 
-**Live same-day:**
-
-```http
-POST /models/load
-```
-
-```json
-{
-  "model_upload": true,
-  "prediction_data_mode": "live_hybrid",
-  "week": "2026-08-10"
-}
-```
-
-Then: `/session/prepare` → `/feed/minute` every minute → `/decide` (no `use_joined_features`).  
-Status: `GET /health`, `GET /data/source`, and the `/models/load` response field `prediction_data_mode`.
-
----
-
-## Minute store (`POST /feed/minute`)
-
-Call **every minute** to archive live market data (no model / no decide).
-
-### Where it is stored
-
-1. **On disk (persistent):**  
-   `data/live_feed/v1/nifty/one_leg_andgate_minute/{trade_date}.jsonl`  
-   Example: `.../one_leg_andgate_minute/2026-08-19.jsonl`  
-   One JSON object per line (append). Config: `MINUTE_FEED_DIR` in `config.py`.
-2. **In RAM:** `MINUTE_STORE.by_ts` for the active trade date (for `GET /feed/minute` / `/feed/status`).
-3. **Also mirrored** into `DayCache`. If `/session/prepare` was done for that day, optionally updates `STATE` rings (`update_session`, default true).
-
-### Input example (`POST /feed/minute`)
-
-Full 22-wing body: `_postman_feed_minute.json`.
-
-```json
-{
-  "datetime": "2026-08-19 10:05:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24096.3,
-  "spot_high": 24096.3,
-  "spot_low": 24096.3,
-  "vix_close": 11.49,
-  "update_session": true,
-  "wings": [ "/* CE/PE wing_k 0..10: side, wing_k, strike, option_close — see _postman_feed_minute.json */" ]
-}
-```
-
-### Output example (live)
+Response (main fields):
 
 ```json
 {
   "ok": true,
-  "stored": true,
-  "datetime": "2026-08-19 10:05:00",
-  "trade_date": "2026-08-19",
-  "expiry": "2026-09-01",
-  "n_wings": 22,
-  "path": ".../data/live_feed/v1/nifty/one_leg_andgate_minute/2026-08-19.jsonl",
-  "n_minutes_in_memory": 1,
-  "session_note": "session_not_prepared_skip_STATE",
-  "feed": {
-    "trade_date": "2026-08-19",
-    "n_minutes_in_memory": 1,
-    "store_dir": ".../data/live_feed/v1/nifty/one_leg_andgate_minute",
-    "day_file": ".../2026-08-19.jsonl"
-  }
-}
-```
-
-### Read back
-
-```http
-GET /feed/status
-GET /feed/minute?datetime=2026-08-19 10:05:00
-```
-
-`GET /feed/minute` returns the full stored minute (including `wings[]`) from the **in-memory** index for the active day.
-
----
-
-## Scenario A - two entries OK, third blocked (`max_entries_reached`)
-
-**Week / day:** model `2026-08-10`, trade `2026-08-12`, expiry `2026-08-25`.
-
-| Step | Call | Expected |
-|------|------|----------|
-| A0 | load + prepare (`reset_entries`: true) | `ok` |
-| A1 | enter 11:05 | `action=enter`, PE6 @ ~74.1, `entries_today=1` |
-| A2 | exit 11:21 | `action=exit`, `entries_today=1` |
-| A3 | enter 13:43 | `action=enter`, PE8 @ ~53.8, `entries_today=2` |
-| A4 | exit 13:59 | `action=exit`, `entries_today=2` |
-| A5 | enter 14:00 | `action=no_entry`, `reason=max_entries_reached`, `entries_remaining=0` |
-
-### A0 - setup
-
-```http
-POST /models/load
-```
-
-```json
-{
-  "model_upload": true,
-  "prediction_data_mode": "historical",
-  "week": "2026-08-10"
-}
-```
-
-```http
-POST /session/prepare
-```
-
-```json
-{
-  "trade_date": "2026-08-12",
-  "expiry": "2026-08-25",
-  "reset_entries": true
-}
-```
-
-### A1 - entry #1 (full)
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 11:05:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24296.75,
-  "spot_high": 24300.75,
-  "spot_low": 24293.35,
-  "vix_close": 11.99,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 255.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 225.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 198.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 173.8
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 151.65
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 130.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 111.7
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 94.95
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 80.15
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 67.25
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 56.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 165.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 146.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 128.35
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 112.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 98.5
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 86.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 74.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 65.05
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 55.6
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 47.85
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 41.75
-    }
+  "oot_week": "2026-08-10",
+  "predict_from": "2026-08-10",
+  "predict_to": "2026-08-14",
+  "prediction_data_mode": "live_hybrid",
+  "horizons": [
+    "10m",
+    "15m",
+    "20m",
+    "30m"
   ]
 }
 ```
 
-**Output** (`result` from live run)
+- `week` is the Monday of the trading week. `asof` (any date in that week) or `year`/`month`/`week` also work. Leave them out to load the latest week on disk.
+- A missing week returns HTTP 400.
+
+| `prediction_data_mode` | Use |
+|------------------------|-----|
+| `live_hybrid` (default) | Live trading. Same-day data comes from `/decide`, prior days from disk |
+| `historical` | Replay of past days from stored data |
+
+## 2) Prepare the session — `POST /session/prepare`
+
+Recommended at **09:05**, after `/models/load`. Required before `/decide`.
+
+```json
+{"trade_date": "2026-08-12", "expiry": "2026-08-25"}
+```
+
+Response (main fields):
 
 ```json
 {
-  "action": "enter",
-  "d_spot_pct_0916": -0.4211151897907257,
-  "entries_remaining": 1,
-  "entries_today": 1,
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 74.1,
-    "entry_spot": 24296.75,
-    "entry_ts": "2026-08-12 11:05:00",
+  "ok": true,
+  "oot_week": "2026-08-10",
+  "disk_hydrate": {
     "expiry": "2026-08-25",
+    "n_prior_eod_wings": 22,
+    "n_wing_winrates": 22,
+    "prediction_data_mode": "live_hybrid",
+    "priors": {
+      "prior_day_range": 146.25,
+      "prior_eod_spot": 24450.25,
+      "prior_eod_vix": 11.88,
+      "r5_norm": 0.00490053474832967
+    },
+    "source": "live_hybrid",
+    "trade_date": "2026-08-12",
+    "wrote_priors": true
+  },
+  "live_inputs": {
+    "prior_eod_strikes": 97,
+    "upstox": {
+      "source": "upstox",
+      "token_set": true,
+      "token_var": "UPSTOX_ACCESS_TOKEN"
+    }
+  },
+  "entries_today": 0,
+  "entries_remaining": 2,
+  "stored_minutes": {
+    "first_minute": null,
+    "last_minute": null,
+    "n_minutes": 0,
+    "trade_date": "2026-08-12"
+  }
+}
+```
+
+- `trade_date` must fall inside the loaded week (Monday–Friday).
+- Prepare loads prior-session spot, VIX and option data and the wing win rates from disk.
+- A new `trade_date` starts with a fresh entry count. Calling prepare again on the same day keeps stored minutes, the entry count and any open trade, so use the same body after a restart. Add `"reset_entries": true` only to wipe the day's trades.
+
+### Which expiry to pass
+
+Pass the **next-nearest** weekly expiry: the second expiry on or after `trade_date`. Send wings from that contract. Nifty weekly expiry is Tuesday, moved to the previous trading day on a holiday.
+
+| Trade date | Day | Nearest expiry | **Pass this (next-nearest)** |
+|------------|-----|----------------|------------------------------|
+| 2026-12-21 | Mon | 2026-12-22 | **2026-12-29** |
+| 2026-12-22 | Tue (expiry day) | 2026-12-22 | **2026-12-29** |
+| 2026-12-23 | Wed | 2026-12-29 | **2027-01-05** |
+| 2026-12-24 | Thu | 2026-12-29 | **2027-01-05** |
+| 2026-08-12 | Wed | 2026-08-18 | **2026-08-25** |
+| 2026-08-19 | Wed | 2026-08-25 | **2026-09-01** |
+
+## 3) Decide — `POST /decide`
+
+Call once per minute from **09:15 to 14:15**. Every call stores that minute. The API builds all features itself and decides whether to enter, hold or exit.
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `datetime` | yes | Minute in IST, `YYYY-MM-DD HH:MM:00` |
+| `expiry` | recommended | Same expiry as prepare |
+| `spot_close` | yes | Nifty spot close for the minute |
+| `spot_high`, `spot_low` | recommended | Minute high and low; default to `spot_close` |
+| `vix_close` | yes (live) | India VIX close for the minute |
+| `wings` | yes | CE and PE wings 0–10 (22 rows), each with `side`, `wing_k`, `strike`, `option_close` |
+| `entry` | while in a trade | The `entry` object returned by the `enter` response |
+
+ATM is spot rounded to the nearest 50, with ties going to the lower strike. CE wing `k` is ATM + 50k and PE wing `k` is ATM − 50k. OI, volume and greeks are not inputs.
+
+The 09:16 call is required, because the direction filter is measured from that minute.
+
+Examples below are a live-mode replay of 2026-08-12.
+
+## Example 1: warm-up at 09:15
+
+The first call of the day. The minute is stored.
+
+Input `POST /decide`:
+
+```json
+{
+  "datetime": "2026-08-12 09:15:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24441.45,
+  "spot_high": 24469.8,
+  "spot_low": 24439.65,
+  "vix_close": 11.94,
+  "wings": [
+    {"side": "CE", "wing_k": 0, "strike": 24450.0, "option_close": 248.95},
+    {"side": "CE", "wing_k": 1, "strike": 24500.0, "option_close": 222.65},
+    {"side": "CE", "wing_k": 2, "strike": 24550.0, "option_close": 196.35},
+    {"side": "CE", "wing_k": 3, "strike": 24600.0, "option_close": 171.05},
+    {"side": "CE", "wing_k": 4, "strike": 24650.0, "option_close": 148.5},
+    {"side": "CE", "wing_k": 5, "strike": 24700.0, "option_close": 127.5},
+    {"side": "CE", "wing_k": 6, "strike": 24750.0, "option_close": 109.15},
+    {"side": "CE", "wing_k": 7, "strike": 24800.0, "option_close": 92.0},
+    {"side": "CE", "wing_k": 8, "strike": 24850.0, "option_close": 78.8},
+    {"side": "CE", "wing_k": 9, "strike": 24900.0, "option_close": 65.85},
+    {"side": "CE", "wing_k": 10, "strike": 24950.0, "option_close": 54.7},
+    {"side": "PE", "wing_k": 0, "strike": 24450.0, "option_close": 170.8},
+    {"side": "PE", "wing_k": 1, "strike": 24400.0, "option_close": 148.6},
+    {"side": "PE", "wing_k": 2, "strike": 24350.0, "option_close": 132.8},
+    {"side": "PE", "wing_k": 3, "strike": 24300.0, "option_close": 115.9},
+    {"side": "PE", "wing_k": 4, "strike": 24250.0, "option_close": 101.65},
+    {"side": "PE", "wing_k": 5, "strike": 24200.0, "option_close": 90.3},
+    {"side": "PE", "wing_k": 6, "strike": 24150.0, "option_close": 78.35},
+    {"side": "PE", "wing_k": 7, "strike": 24100.0, "option_close": 69.65},
+    {"side": "PE", "wing_k": 8, "strike": 24050.0, "option_close": 60.25},
+    {"side": "PE", "wing_k": 9, "strike": 24000.0, "option_close": 52.2},
+    {"side": "PE", "wing_k": 10, "strike": 23950.0, "option_close": 47.0}
+  ]
+}
+```
+
+Output (HTTP 200):
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-08-12 09:15:00",
+  "action": "no_entry",
+  "reason": "warmup"
+}
+```
+
+## Example 2: first possible entry
+
+The 09:45 signal is scored. No wing passed the entry rules.
+
+Input `POST /decide`: the same body for `2026-08-12 09:46:00` without `entry`.
+
+Output (HTTP 200):
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-08-12 09:46:00",
+  "action": "no_entry",
+  "reason": "andgate_not_met"
+}
+```
+
+## Example 3: entry
+
+The 11:05 signal passed and the trade is entered at the 11:06 price. Keep the returned `entry` object.
+
+Input `POST /decide`:
+
+```json
+{
+  "datetime": "2026-08-12 11:06:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24305.8,
+  "spot_high": 24305.85,
+  "spot_low": 24295.55,
+  "vix_close": 11.94,
+  "wings": [
+    {"side": "CE", "wing_k": 0, "strike": 24300.0, "option_close": 257.3},
+    {"side": "CE", "wing_k": 1, "strike": 24350.0, "option_close": 227.25},
+    {"side": "CE", "wing_k": 2, "strike": 24400.0, "option_close": 200.9},
+    {"side": "CE", "wing_k": 3, "strike": 24450.0, "option_close": 175.65},
+    {"side": "CE", "wing_k": 4, "strike": 24500.0, "option_close": 152.2},
+    {"side": "CE", "wing_k": 5, "strike": 24550.0, "option_close": 131.05},
+    {"side": "CE", "wing_k": 6, "strike": 24600.0, "option_close": 112.1},
+    {"side": "CE", "wing_k": 7, "strike": 24650.0, "option_close": 95.15},
+    {"side": "CE", "wing_k": 8, "strike": 24700.0, "option_close": 80.6},
+    {"side": "CE", "wing_k": 9, "strike": 24750.0, "option_close": 67.65},
+    {"side": "CE", "wing_k": 10, "strike": 24800.0, "option_close": 56.5},
+    {"side": "PE", "wing_k": 0, "strike": 24300.0, "option_close": 161.65},
+    {"side": "PE", "wing_k": 1, "strike": 24250.0, "option_close": 142.2},
+    {"side": "PE", "wing_k": 2, "strike": 24200.0, "option_close": 125.5},
+    {"side": "PE", "wing_k": 3, "strike": 24150.0, "option_close": 109.75},
+    {"side": "PE", "wing_k": 4, "strike": 24100.0, "option_close": 96.0},
+    {"side": "PE", "wing_k": 5, "strike": 24050.0, "option_close": 84.0},
+    {"side": "PE", "wing_k": 6, "strike": 24000.0, "option_close": 72.6},
+    {"side": "PE", "wing_k": 7, "strike": 23950.0, "option_close": 62.95},
+    {"side": "PE", "wing_k": 8, "strike": 23900.0, "option_close": 54.05},
+    {"side": "PE", "wing_k": 9, "strike": 23850.0, "option_close": 46.65},
+    {"side": "PE", "wing_k": 10, "strike": 23800.0, "option_close": 40.45}
+  ]
+}
+```
+
+Output (HTTP 200):
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-08-12 11:06:00",
+  "action": "enter",
+  "reason": "enter",
+  "wing_k": 6,
+  "entry": {
     "side": "PE",
     "strike": 24000.0,
-    "wing_k": 6
+    "entry_premium": 72.6
   },
-  "entry_i": 1,
-  "entry_premium": 74.1,
-  "entry_spot": 24296.75,
-  "entry_ts": "2026-08-12 11:05:00",
-  "expiry": "2026-08-25",
-  "max_entries_per_day": 2,
-  "note": "lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.",
   "pred": {
     "10m": 0.63099960457732,
     "15m": 0.6036873224542799,
     "20m": 0.614595792361673,
     "30m": 0.7449943538302136
   },
-  "rank_score": 0.6485692683058717,
-  "side": "PE",
-  "strike": 24000.0,
-  "thr": {
-    "10m": 0.6,
-    "15m": 0.6,
-    "20m": 0.6,
-    "30m": 0.7
-  },
-  "week": "2026-08-10",
-  "wing_k": 6
+  "d_spot_pct_0916": -0.42111518678661364
 }
 ```
 
-### A2 - exit #1 (full)
+## Example 4: hold
 
-```http
-POST /decide
-```
+Send `entry` on every call while the trade is open.
 
-**Input**
+Input `POST /decide`:
 
 ```json
 {
-  "mode": "exit",
+  "datetime": "2026-08-12 11:07:00",
+  "expiry": "2026-08-25",
+  "spot_close": 24304.35,
+  "spot_high": 24310.2,
+  "spot_low": 24300.1,
+  "vix_close": 11.95,
+  "wings": [
+    {"side": "CE", "wing_k": 0, "strike": 24300.0, "option_close": 257.65},
+    {"side": "CE", "wing_k": 1, "strike": 24350.0, "option_close": 227.0},
+    {"side": "CE", "wing_k": 2, "strike": 24400.0, "option_close": 199.95},
+    {"side": "CE", "wing_k": 3, "strike": 24450.0, "option_close": 174.65},
+    {"side": "CE", "wing_k": 4, "strike": 24500.0, "option_close": 151.85},
+    {"side": "CE", "wing_k": 5, "strike": 24550.0, "option_close": 130.65},
+    {"side": "CE", "wing_k": 6, "strike": 24600.0, "option_close": 111.75},
+    {"side": "CE", "wing_k": 7, "strike": 24650.0, "option_close": 95.65},
+    {"side": "CE", "wing_k": 8, "strike": 24700.0, "option_close": 80.35},
+    {"side": "CE", "wing_k": 9, "strike": 24750.0, "option_close": 67.6},
+    {"side": "CE", "wing_k": 10, "strike": 24800.0, "option_close": 56.25},
+    {"side": "PE", "wing_k": 0, "strike": 24300.0, "option_close": 163.3},
+    {"side": "PE", "wing_k": 1, "strike": 24250.0, "option_close": 144.75},
+    {"side": "PE", "wing_k": 2, "strike": 24200.0, "option_close": 127.5},
+    {"side": "PE", "wing_k": 3, "strike": 24150.0, "option_close": 111.5},
+    {"side": "PE", "wing_k": 4, "strike": 24100.0, "option_close": 97.45},
+    {"side": "PE", "wing_k": 5, "strike": 24050.0, "option_close": 85.15},
+    {"side": "PE", "wing_k": 6, "strike": 24000.0, "option_close": 73.8},
+    {"side": "PE", "wing_k": 7, "strike": 23950.0, "option_close": 64.7},
+    {"side": "PE", "wing_k": 8, "strike": 23900.0, "option_close": 55.65},
+    {"side": "PE", "wing_k": 9, "strike": 23850.0, "option_close": 48.35},
+    {"side": "PE", "wing_k": 10, "strike": 23800.0, "option_close": 41.6}
+  ],
+  "entry": {"side": "PE", "strike": 24000.0, "entry_premium": 72.6}
+}
+```
+
+Output (HTTP 200):
+
+```json
+{
+  "ok": true,
+  "datetime": "2026-08-12 11:07:00",
+  "action": "hold",
+  "reason": "hold",
+  "return_pct": 0.6414,
+  "held_minutes": 1,
+  "exit_at": "2026-08-12 11:21:00"
+}
+```
+
+## Example 5: exit
+
+Close the trade and stop sending `entry`.
+
+Input `POST /decide`:
+
+```json
+{
   "datetime": "2026-08-12 11:21:00",
   "expiry": "2026-08-25",
   "spot_close": 24307.25,
-  "vix_close": 11.9,
-  "entry_details": {
-    "side": "PE",
-    "wing_k": 6,
-    "strike": 24000.0,
-    "expiry": "2026-08-25",
-    "entry_ts": "2026-08-12 11:05:00",
-    "entry_premium": 74.1,
-    "entry_spot": 24296.75,
-    "entry_i": 1
-  },
+  "spot_high": 24310.25,
+  "spot_low": 24305.75,
+  "vix_close": 11.94,
   "wings": [
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 70.85
-    }
-  ]
+    {"side": "CE", "wing_k": 0, "strike": 24300.0, "option_close": 259.0},
+    {"side": "CE", "wing_k": 1, "strike": 24350.0, "option_close": 229.25},
+    {"side": "CE", "wing_k": 2, "strike": 24400.0, "option_close": 201.0},
+    {"side": "CE", "wing_k": 3, "strike": 24450.0, "option_close": 176.6},
+    {"side": "CE", "wing_k": 4, "strike": 24500.0, "option_close": 152.55},
+    {"side": "CE", "wing_k": 5, "strike": 24550.0, "option_close": 131.25},
+    {"side": "CE", "wing_k": 6, "strike": 24600.0, "option_close": 112.35},
+    {"side": "CE", "wing_k": 7, "strike": 24650.0, "option_close": 95.8},
+    {"side": "CE", "wing_k": 8, "strike": 24700.0, "option_close": 80.65},
+    {"side": "CE", "wing_k": 9, "strike": 24750.0, "option_close": 67.6},
+    {"side": "CE", "wing_k": 10, "strike": 24800.0, "option_close": 56.3},
+    {"side": "PE", "wing_k": 0, "strike": 24300.0, "option_close": 158.15},
+    {"side": "PE", "wing_k": 1, "strike": 24250.0, "option_close": 139.6},
+    {"side": "PE", "wing_k": 2, "strike": 24200.0, "option_close": 122.75},
+    {"side": "PE", "wing_k": 3, "strike": 24150.0, "option_close": 105.8},
+    {"side": "PE", "wing_k": 4, "strike": 24100.0, "option_close": 93.75},
+    {"side": "PE", "wing_k": 5, "strike": 24050.0, "option_close": 80.2},
+    {"side": "PE", "wing_k": 6, "strike": 24000.0, "option_close": 70.85},
+    {"side": "PE", "wing_k": 7, "strike": 23950.0, "option_close": 60.5},
+    {"side": "PE", "wing_k": 8, "strike": 23900.0, "option_close": 52.8},
+    {"side": "PE", "wing_k": 9, "strike": 23850.0, "option_close": 44.95},
+    {"side": "PE", "wing_k": 10, "strike": 23800.0, "option_close": 39.8}
+  ],
+  "entry": {"side": "PE", "strike": 24000.0, "entry_premium": 72.6}
 }
 ```
 
-**Output** (`result` from live run)
+Output (HTTP 200):
 
 ```json
 {
+  "ok": true,
+  "datetime": "2026-08-12 11:21:00",
   "action": "exit",
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 74.1,
-    "entry_spot": 24296.75,
-    "entry_ts": "2026-08-12 11:05:00",
-    "expiry": "2026-08-25",
+  "reason": "hold_15m",
+  "entry": {
     "side": "PE",
     "strike": 24000.0,
-    "wing_k": 6
+    "entry_premium": 72.6
   },
-  "entry_premium": 74.1,
-  "exit_premium": 70.85,
-  "exit_reason": "hold_15m",
-  "free_at": "2026-08-12 11:36:00",
-  "held_minutes": 16,
-  "premium_return_pct": -5.3373483459893345,
-  "side": "PE",
-  "spot_return_pct": 0.04321565641496328,
-  "strike": 24000.0,
-  "wing_k": 6
+  "return_pct": -3.3815,
+  "held_minutes": 15,
+  "exit_premium": 70.85
 }
 ```
 
-### A3 - entry #2 (full)
+## Example 6: cooldown
 
-```http
-POST /decide
-```
+No new entry before `free_at`.
 
-**Input**
+Input `POST /decide`: the same body for `2026-08-12 11:22:00` without `entry`.
+
+Output (HTTP 200):
 
 ```json
 {
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 13:43:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24289.0,
-  "spot_high": 24290.85,
-  "spot_low": 24286.05,
-  "vix_close": 12.0,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 243.85
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 215.2
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 189.3
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 164.8
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 142.4
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 122.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 103.9
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 88.3
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 74.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 61.65
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 51.55
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 164.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 144.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 126.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 110.25
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 96.6
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 82.65
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 71.8
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 62.7
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 53.8
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 46.35
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 39.85
-    }
-  ]
+  "ok": true,
+  "datetime": "2026-08-12 11:22:00",
+  "action": "no_entry",
+  "reason": "in_cooldown_period",
+  "free_at": "2026-08-12 11:36:00"
 }
 ```
 
-**Output** (`result` from live run)
+## Example 7: second entry
+
+The second and last entry of the day.
+
+Input `POST /decide`: the same body for `2026-08-12 13:44:00` without `entry`.
+
+Output (HTTP 200):
 
 ```json
 {
+  "ok": true,
+  "datetime": "2026-08-12 13:44:00",
   "action": "enter",
-  "d_spot_pct_0916": -0.4528781473636627,
-  "entries_remaining": 0,
-  "entries_today": 2,
-  "entry_details": {
-    "entry_i": 2,
-    "entry_premium": 53.8,
-    "entry_spot": 24289.0,
-    "entry_ts": "2026-08-12 13:43:00",
-    "expiry": "2026-08-25",
+  "reason": "enter",
+  "wing_k": 8,
+  "entry": {
     "side": "PE",
     "strike": 23900.0,
-    "wing_k": 8
+    "entry_premium": 53.6
   },
-  "entry_i": 2,
-  "entry_premium": 53.8,
-  "entry_spot": 24289.0,
-  "entry_ts": "2026-08-12 13:43:00",
-  "expiry": "2026-08-25",
-  "max_entries_per_day": 2,
-  "note": "lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.",
   "pred": {
     "10m": 0.6487967104844106,
     "15m": 0.6924151903670216,
     "20m": 0.705765818869696,
     "30m": 0.7073201278186099
   },
-  "rank_score": 0.6885744618849345,
-  "side": "PE",
-  "strike": 23900.0,
-  "thr": {
-    "10m": 0.6,
-    "15m": 0.6,
-    "20m": 0.6,
-    "30m": 0.7
-  },
-  "week": "2026-08-10",
-  "wing_k": 8
+  "d_spot_pct_0916": -0.4528781327486242
 }
 ```
 
-### A4 - exit #2 (full)
+## Example 8: second exit
 
-```http
-POST /decide
-```
+The second trade closes.
 
-**Input**
+Input `POST /decide`: the same body for `2026-08-12 13:59:00` with `entry`.
+
+Output (HTTP 200):
 
 ```json
 {
-  "mode": "exit",
+  "ok": true,
   "datetime": "2026-08-12 13:59:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24286.4,
-  "vix_close": 11.9,
-  "entry_details": {
-    "side": "PE",
-    "wing_k": 8,
-    "strike": 23900.0,
-    "expiry": "2026-08-25",
-    "entry_ts": "2026-08-12 13:43:00",
-    "entry_premium": 53.8,
-    "entry_spot": 24289.0,
-    "entry_i": 2
-  },
-  "wings": [
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 53.9
-    }
-  ]
-}
-```
-
-**Output** (`result` from live run)
-
-```json
-{
   "action": "exit",
-  "entry_details": {
-    "entry_i": 2,
-    "entry_premium": 53.8,
-    "entry_spot": 24289.0,
-    "entry_ts": "2026-08-12 13:43:00",
-    "expiry": "2026-08-25",
+  "reason": "hold_15m",
+  "entry": {
     "side": "PE",
     "strike": 23900.0,
-    "wing_k": 8
+    "entry_premium": 53.6
   },
-  "entry_premium": 53.8,
-  "exit_premium": 53.9,
-  "exit_reason": "hold_15m",
-  "free_at": "2026-08-12 14:14:00",
-  "held_minutes": 16,
-  "premium_return_pct": -0.8110007582903145,
-  "side": "PE",
-  "spot_return_pct": -0.010704434105968108,
-  "strike": 23900.0,
-  "wing_k": 8
+  "return_pct": -0.4409,
+  "held_minutes": 15,
+  "exit_premium": 53.9
 }
 ```
 
-### A5 - entry #3 blocked (full)
+## Example 9: last entry minute
 
-```http
-POST /decide
-```
+14:00 is the last possible entry. Here both entries were already used.
 
-**Input**
+Input `POST /decide`: the same body for `2026-08-12 14:00:00` without `entry`.
+
+Output (HTTP 200):
 
 ```json
 {
-  "mode": "entry",
-  "use_joined_features": true,
+  "ok": true,
   "datetime": "2026-08-12 14:00:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24296.75,
-  "spot_high": 24300.75,
-  "spot_low": 24293.35,
-  "vix_close": 11.99,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 255.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 225.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 198.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 173.8
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 151.65
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 130.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 111.7
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 94.95
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 80.15
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 67.25
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 56.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 165.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 146.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 128.35
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 112.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 98.5
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 86.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 74.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 65.05
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 55.6
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 47.85
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 41.75
-    }
-  ]
-}
-```
-
-**Output** (`result` from live run)
-
-```json
-{
   "action": "no_entry",
-  "entries_remaining": 0,
-  "entries_today": 2,
-  "max_entries_per_day": 2,
   "reason": "max_entries_reached"
 }
 ```
 
-Fixture files: `_postman_real_enter.json`, `_postman_scenario_a_exit1.json`, `_postman_real_enter2.json`, `_postman_scenario_a_exit2.json`, `_postman_third_entry_fail.json`.
+## Example 10: last call at 14:15
 
----
+With no open trade, the minute is only stored. An open trade would be closed by this call.
 
-## Scenario B - enter + positive return exit (`take_profit`)
-
-**Week / day:** model `2026-08-17`, trade `2026-08-19`, expiry `2026-09-01`.
-
-| Step | Call | Expected |
-|------|------|----------|
-| B0 | load + prepare (`reset_entries`: true) | `ok` |
-| B1 | enter 10:05 | `action=enter`, PE10 @ 31.4, strike 23600 |
-| B2 (optional) | mark 10:10 | `action=hold`, ~+0.11% |
-| B3 | exit 10:20 | `action=exit`, `exit_reason=take_profit`, `premium_return_pct ~= 6.26` |
-
-### B0 - setup
-
-```http
-POST /models/load
-```
+Input `POST /decide`:
 
 ```json
 {
-  "model_upload": true,
-  "prediction_data_mode": "historical",
-  "week": "2026-08-17"
-}
-```
-
-```http
-POST /session/prepare
-```
-
-```json
-{
-  "trade_date": "2026-08-19",
-  "expiry": "2026-09-01",
-  "reset_entries": true
-}
-```
-
-### B1 - entry (full)
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-19 10:05:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24096.3,
-  "spot_high": 24096.3,
-  "spot_low": 24096.3,
-  "vix_close": 11.49,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24100.0,
-      "option_close": 225.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24150.0,
-      "option_close": 196.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 170.5
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24250.0,
-      "option_close": 147.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24300.0,
-      "option_close": 125.5
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24350.0,
-      "option_close": 107.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24400.0,
-      "option_close": 89.9
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24450.0,
-      "option_close": 75.35
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24500.0,
-      "option_close": 62.7
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24550.0,
-      "option_close": 52.1
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24600.0,
-      "option_close": 42.7
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24100.0,
-      "option_close": 147.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24050.0,
-      "option_close": 127.2
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24000.0,
-      "option_close": 109.9
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 23950.0,
-      "option_close": 94.45
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 23900.0,
-      "option_close": 80.9
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 23850.0,
-      "option_close": 68.75
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 23800.0,
-      "option_close": 59.2
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23750.0,
-      "option_close": 50.45
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23700.0,
-      "option_close": 42.85
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23650.0,
-      "option_close": 35.9
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23600.0,
-      "option_close": 31.4
-    }
-  ]
-}
-```
-
-**Output** (`result` from live run)
-
-```json
-{
-  "action": "enter",
-  "d_spot_pct_0916": -0.058688245713710785,
-  "entries_remaining": 1,
-  "entries_today": 1,
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 31.4,
-    "entry_spot": 24096.3,
-    "entry_ts": "2026-08-19 10:05:00",
-    "expiry": "2026-09-01",
-    "side": "PE",
-    "strike": 23600.0,
-    "wing_k": 10
-  },
-  "entry_i": 1,
-  "entry_premium": 31.4,
-  "entry_spot": 24096.3,
-  "entry_ts": "2026-08-19 10:05:00",
-  "expiry": "2026-09-01",
-  "max_entries_per_day": 2,
-  "note": "lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.",
-  "pred": {
-    "10m": 0.619759961724758,
-    "15m": 0.6394353970454049,
-    "20m": 0.6643686293220751,
-    "30m": 0.7763053915449253
-  },
-  "rank_score": 0.6749673449092908,
-  "side": "PE",
-  "strike": 23600.0,
-  "thr": {
-    "10m": 0.6,
-    "15m": 0.6,
-    "20m": 0.6,
-    "30m": 0.7
-  },
-  "week": "2026-08-17",
-  "wing_k": 10
-}
-```
-
-### B2 - hold (optional, full)
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "exit",
-  "datetime": "2026-08-19 10:10:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24093.65,
-  "vix_close": 11.49,
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 31.4,
-    "entry_spot": 24096.3,
-    "entry_ts": "2026-08-19 10:05:00",
-    "expiry": "2026-09-01",
-    "side": "PE",
-    "strike": 23600.0,
-    "wing_k": 10
-  },
-  "wings": [
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23600.0,
-      "option_close": 31.75
-    }
-  ]
-}
-```
-
-**Output** (`result` from live run)
-
-```json
-{
-  "action": "hold",
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 31.4,
-    "entry_spot": 24096.3,
-    "entry_ts": "2026-08-19 10:05:00",
-    "expiry": "2026-09-01",
-    "side": "PE",
-    "strike": 23600.0,
-    "wing_k": 10
-  },
-  "entry_premium": 31.4,
-  "held_minutes": 5,
-  "mark_premium": 31.75,
-  "premium_return_pct": 0.10853376429953432,
-  "side": "PE",
-  "spot_return_pct": -0.010997539041257554,
-  "strike": 23600.0,
-  "wing_k": 10
-}
-```
-
-### B3 - take-profit exit (full)
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "exit",
-  "datetime": "2026-08-19 10:20:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24066.1,
-  "vix_close": 11.45,
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 31.4,
-    "entry_spot": 24096.3,
-    "entry_ts": "2026-08-19 10:05:00",
-    "expiry": "2026-09-01",
-    "side": "PE",
-    "strike": 23600.0,
-    "wing_k": 10
-  },
-  "wings": [
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23600.0,
-      "option_close": 33.7
-    }
-  ]
-}
-```
-
-**Output** (`result` from live run)
-
-```json
-{
-  "action": "exit",
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 31.4,
-    "entry_spot": 24096.3,
-    "entry_ts": "2026-08-19 10:05:00",
-    "expiry": "2026-09-01",
-    "side": "PE",
-    "strike": 23600.0,
-    "wing_k": 10
-  },
-  "entry_premium": 31.4,
-  "exit_premium": 33.7,
-  "exit_reason": "take_profit",
-  "free_at": "2026-08-19 10:35:00",
-  "held_minutes": 15,
-  "premium_return_pct": 6.256931901004559,
-  "side": "PE",
-  "spot_return_pct": -0.12533044492307743,
-  "strike": 23600.0,
-  "wing_k": 10
-}
-```
-
-Fixture files: `_postman_positive_tp_entry.json`, `_postman_hold.json`, `_postman_positive_tp_exit.json`.
-
-### B-alt - positive `hold_15m` exit (week of Scenario A)
-
-Setup = **A0**. Then entry + exit below (~**+1.86%**).
-
-#### B-alt entry (full)
-
-```http
-POST /decide
-```
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 13:43:00",
+  "datetime": "2026-08-12 14:15:00",
   "expiry": "2026-08-25",
-  "spot_close": 24289.0,
-  "spot_high": 24289.0,
-  "spot_low": 24289.0,
-  "vix_close": 12.0,
+  "spot_close": 24283.3,
+  "spot_high": 24283.85,
+  "spot_low": 24277.45,
+  "vix_close": 11.95,
   "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 243.85
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 215.2
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 189.3
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 164.8
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 142.4
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 122.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 103.9
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 88.3
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 74.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 61.65
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 51.55
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 164.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 144.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 126.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 110.25
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 96.6
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 82.65
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 71.8
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 62.7
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 53.8
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 46.35
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 39.85
-    }
+    {"side": "CE", "wing_k": 0, "strike": 24300.0, "option_close": 239.7},
+    {"side": "CE", "wing_k": 1, "strike": 24350.0, "option_close": 211.3},
+    {"side": "CE", "wing_k": 2, "strike": 24400.0, "option_close": 185.0},
+    {"side": "CE", "wing_k": 3, "strike": 24450.0, "option_close": 161.0},
+    {"side": "CE", "wing_k": 4, "strike": 24500.0, "option_close": 139.45},
+    {"side": "CE", "wing_k": 5, "strike": 24550.0, "option_close": 119.65},
+    {"side": "CE", "wing_k": 6, "strike": 24600.0, "option_close": 101.5},
+    {"side": "CE", "wing_k": 7, "strike": 24650.0, "option_close": 85.95},
+    {"side": "CE", "wing_k": 8, "strike": 24700.0, "option_close": 72.05},
+    {"side": "CE", "wing_k": 9, "strike": 24750.0, "option_close": 60.0},
+    {"side": "CE", "wing_k": 10, "strike": 24800.0, "option_close": 50.25},
+    {"side": "PE", "wing_k": 0, "strike": 24300.0, "option_close": 164.55},
+    {"side": "PE", "wing_k": 1, "strike": 24250.0, "option_close": 143.85},
+    {"side": "PE", "wing_k": 2, "strike": 24200.0, "option_close": 127.0},
+    {"side": "PE", "wing_k": 3, "strike": 24150.0, "option_close": 109.15},
+    {"side": "PE", "wing_k": 4, "strike": 24100.0, "option_close": 96.6},
+    {"side": "PE", "wing_k": 5, "strike": 24050.0, "option_close": 83.0},
+    {"side": "PE", "wing_k": 6, "strike": 24000.0, "option_close": 71.5},
+    {"side": "PE", "wing_k": 7, "strike": 23950.0, "option_close": 61.55},
+    {"side": "PE", "wing_k": 8, "strike": 23900.0, "option_close": 53.4},
+    {"side": "PE", "wing_k": 10, "strike": 23800.0, "option_close": 39.95}
   ]
 }
 ```
 
-#### B-alt exit (full)
-
-```http
-POST /decide
-```
+Output (HTTP 200):
 
 ```json
 {
-  "mode": "exit",
-  "datetime": "2026-08-12 13:58:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24282.35,
-  "vix_close": 11.98,
-  "entry_details": {
-    "entry_i": 1,
-    "entry_premium": 53.8,
-    "entry_spot": 24289.0,
-    "entry_ts": "2026-08-12 13:43:00",
-    "expiry": "2026-08-25",
-    "side": "PE",
-    "strike": 23900.0,
-    "wing_k": 8
-  },
-  "wings": [
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 55.35
-    }
-  ]
-}
-```
-
----
-
-## Scenario C - re-entry cooldown 15m (`in_cooldown_period`)
-
-Matches notebook `REENTRY_COOLDOWN_MIN = 15`.
-
-Flow: run **B0 -> B1 -> B3** (exit at 10:20 sets `free_at = 10:35`).  
-Then call entry at **10:25** (still inside cooldown).
-
-### C1 - entry during cooldown (full)
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-19 10:25:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24066.7,
-  "spot_high": 24066.7,
-  "spot_low": 24066.7,
-  "vix_close": 11.49,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24100.0,
-      "option_close": 225.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24150.0,
-      "option_close": 196.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 170.5
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24250.0,
-      "option_close": 147.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24300.0,
-      "option_close": 125.5
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24350.0,
-      "option_close": 107.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24400.0,
-      "option_close": 89.9
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24450.0,
-      "option_close": 75.35
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24500.0,
-      "option_close": 62.7
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24550.0,
-      "option_close": 52.1
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24600.0,
-      "option_close": 42.7
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24100.0,
-      "option_close": 147.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24050.0,
-      "option_close": 127.2
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24000.0,
-      "option_close": 109.9
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 23950.0,
-      "option_close": 94.45
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 23900.0,
-      "option_close": 80.9
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 23850.0,
-      "option_close": 68.75
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 23800.0,
-      "option_close": 59.2
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23750.0,
-      "option_close": 50.45
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23700.0,
-      "option_close": 42.85
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23650.0,
-      "option_close": 35.9
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23600.0,
-      "option_close": 31.4
-    }
-  ]
-}
-```
-
-**Output** (`result` from live run)
-
-```json
-{
+  "ok": true,
+  "datetime": "2026-08-12 14:15:00",
   "action": "no_entry",
-  "cooldown_minutes": 15,
-  "entries_remaining": 1,
-  "entries_today": 1,
-  "free_at": "2026-08-19 10:35:00",
-  "max_entries_per_day": 2,
-  "message": "in cooldown period \u2014 next entry allowed at 2026-08-19 10:35:00 (15m after last exit; 10m remaining)",
-  "minutes_remaining": 10,
-  "reason": "in_cooldown_period"
+  "reason": "stored"
 }
 ```
 
-Fixture: `_postman_cooldown_entry.json`.
+## Errors
 
-After `free_at` (datetime `>= 2026-08-19 10:35:00`) the cooldown check clears; entry may still be `andgate_not_met` or `enter` depending on scores.
+### `/decide` before `/models/load`
 
----
-
-## Scenario D - edge cases
-
-Run each after a valid `/models/load`. Unless noted, also `/session/prepare` with `"reset_entries": true` for the trade date used in the body.
-
-### D1 - decide without prepare
-
-Skip prepare. `POST /decide` with Scenario A entry body (A1).
-
-**Expected:** HTTP **400** - `/session/prepare` mandatory.
-
-### D2 - trade_date outside loaded OOT week
-
-```http
-POST /models/load
-```
+Output (HTTP 400):
 
 ```json
 {
-  "model_upload": true,
-  "prediction_data_mode": "historical",
-  "week": "2026-08-10"
+  "ok": false,
+  "error": "POST /models/load is mandatory first — send {\"model_upload\": true, \"week\": \"YYYY-MM-DD\"} (or year/month/week / asof) before /session/prepare or /decide"
 }
 ```
 
-```http
-POST /session/prepare
-```
+### `/decide` before `/session/prepare`
 
-**Input**
+Output (HTTP 400):
 
 ```json
 {
-  "trade_date": "2026-09-01",
-  "expiry": "2026-09-08"
+  "ok": false,
+  "error": "POST /session/prepare is mandatory before /decide — send {\"trade_date\": \"YYYY-MM-DD\", \"expiry\": \"YYYY-MM-DD\"} first"
 }
 ```
 
-**Output** (live run)
+### `/decide` outside 09:15–14:15
+
+Output (HTTP 400):
 
 ```json
 {
-  "http_status": 400,
-  "error": "trade_date 2026-09-01 is outside loaded model OOT week 2026-08-10 (valid 2026-08-10 .. 2026-08-14). POST /models/load with model_upload=true and week=\"2026-08-31\" (or asof=\"2026-09-01\") then re-run /session/prepare."
+  "ok": false,
+  "error": "datetime 14:16 outside 09:15-14:15"
 }
 ```
 
-### D3 - outside feed / entry window (full entry shape)
-
-Requires A0 first (same day prepared).
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 14:05:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24296.75,
-  "spot_high": 24300.75,
-  "spot_low": 24293.35,
-  "vix_close": 11.99,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 255.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 225.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 198.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 173.8
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 151.65
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 130.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 111.7
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 94.95
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 80.15
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 67.25
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 56.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 165.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 146.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 128.35
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 112.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 98.5
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 86.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 74.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 65.05
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 55.6
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 47.85
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 41.75
-    }
-  ]
-}
-```
-
-**Expected:** HTTP **400** (datetime after feed end 14:00) **or** `action=no_entry` / `reason=outside_entry_window`.
-
-Fixture: `_postman_edge_outside_window.json`.
-
-### D4 - incomplete wing chain (not full CE/PE 0..10)
-
-Requires A0.
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 11:05:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24296.75,
-  "vix_close": 11.9,
-  "wings": [
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 74.1
-    }
-  ]
-}
-```
-
-**Output** (live run)
-
-```json
-{
-  "http_status": 400,
-  "error": "\"wings[0] missing 'iv'\""
-}
-```
-
-Fixture: `_postman_edge_missing_wings.json`.
-
-### D5 - full 22 wings with `oi` / `volume` omitted
-
-Requires A0.
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 11:05:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24296.75,
-  "spot_high": 24296.75,
-  "spot_low": 24296.75,
-  "vix_close": 11.9,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 100.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 100.0
-    }
-  ]
-}
-```
-
-**Output** (local run after oi/volume became optional)
-
-```json
-{
-  "ok": true,
-  "result": {
-    "action": "no_entry",
-    "reason": "andgate_not_met"
-  }
-}
-```
-
-Fixture: `_postman_edge_missing_oi_volume.json`. Missing `oi` / `volume` is accepted.
-
-### D6 - exit without `entry_details`
-
-Requires B0 (models + session for that day) or any prepared session.
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "exit",
-  "datetime": "2026-08-19 10:10:00",
-  "expiry": "2026-09-01",
-  "spot_close": 24093.65,
-  "vix_close": 11.49,
-  "wings": [
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23600.0,
-      "option_close": 31.75
-    }
-  ]
-}
-```
-
-**Output** (live run)
-
-```json
-{
-  "http_status": 400,
-  "error": "trade_date 2026-08-19 is outside loaded model OOT week 2026-08-10 (valid 2026-08-10 .. 2026-08-14). POST /models/load with model_upload=true and week=\"2026-08-17\" (or asof=\"2026-08-19\") then re-run /session/prepare."
-}
-```
-
-Fixture: `_postman_edge_exit_no_entry_details.json`.
-
-### D7 - already in trade
-
-After **B1** (open PE10), send **B1** again (same full entry body).
-
-**Expected:** `action=no_entry`, `reason=already_in_trade` (includes current `entry_details`).
-
-### D8 - AND-gate not met (fresh day, budget still open)
-
-```http
-POST /models/load
-```
-
-```json
-{
-  "model_upload": true,
-  "prediction_data_mode": "historical",
-  "week": "2026-08-10"
-}
-```
-
-```http
-POST /session/prepare
-```
-
-```json
-{
-  "trade_date": "2026-08-12",
-  "expiry": "2026-08-25",
-  "reset_entries": true
-}
-```
-
-```http
-POST /decide
-```
-
-**Input**
-
-```json
-{
-  "mode": "entry",
-  "use_joined_features": true,
-  "datetime": "2026-08-12 14:00:00",
-  "expiry": "2026-08-25",
-  "spot_close": 24296.75,
-  "spot_high": 24300.75,
-  "spot_low": 24293.35,
-  "vix_close": 11.99,
-  "wings": [
-    {
-      "side": "CE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 255.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 1,
-      "strike": 24350.0,
-      "option_close": 225.6
-    },
-    {
-      "side": "CE",
-      "wing_k": 2,
-      "strike": 24400.0,
-      "option_close": 198.0
-    },
-    {
-      "side": "CE",
-      "wing_k": 3,
-      "strike": 24450.0,
-      "option_close": 173.8
-    },
-    {
-      "side": "CE",
-      "wing_k": 4,
-      "strike": 24500.0,
-      "option_close": 151.65
-    },
-    {
-      "side": "CE",
-      "wing_k": 5,
-      "strike": 24550.0,
-      "option_close": 130.05
-    },
-    {
-      "side": "CE",
-      "wing_k": 6,
-      "strike": 24600.0,
-      "option_close": 111.7
-    },
-    {
-      "side": "CE",
-      "wing_k": 7,
-      "strike": 24650.0,
-      "option_close": 94.95
-    },
-    {
-      "side": "CE",
-      "wing_k": 8,
-      "strike": 24700.0,
-      "option_close": 80.15
-    },
-    {
-      "side": "CE",
-      "wing_k": 9,
-      "strike": 24750.0,
-      "option_close": 67.25
-    },
-    {
-      "side": "CE",
-      "wing_k": 10,
-      "strike": 24800.0,
-      "option_close": 56.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 0,
-      "strike": 24300.0,
-      "option_close": 165.3
-    },
-    {
-      "side": "PE",
-      "wing_k": 1,
-      "strike": 24250.0,
-      "option_close": 146.15
-    },
-    {
-      "side": "PE",
-      "wing_k": 2,
-      "strike": 24200.0,
-      "option_close": 128.35
-    },
-    {
-      "side": "PE",
-      "wing_k": 3,
-      "strike": 24150.0,
-      "option_close": 112.0
-    },
-    {
-      "side": "PE",
-      "wing_k": 4,
-      "strike": 24100.0,
-      "option_close": 98.5
-    },
-    {
-      "side": "PE",
-      "wing_k": 5,
-      "strike": 24050.0,
-      "option_close": 86.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "option_close": 74.1
-    },
-    {
-      "side": "PE",
-      "wing_k": 7,
-      "strike": 23950.0,
-      "option_close": 65.05
-    },
-    {
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "option_close": 55.6
-    },
-    {
-      "side": "PE",
-      "wing_k": 9,
-      "strike": 23850.0,
-      "option_close": 47.85
-    },
-    {
-      "side": "PE",
-      "wing_k": 10,
-      "strike": 23800.0,
-      "option_close": 41.75
-    }
-  ]
-}
-```
-
-**Output** (live run)
-
-```json
-{
-  "ok": true,
-  "http_ok": true,
-  "datetime": "2026-08-12 14:00:00",
-  "mode": "entry",
-  "entries_today": 0,
-  "entries_remaining": 2,
-  "max_entries_per_day": 2,
-  "result": {
-    "action": "no_entry",
-    "entries_remaining": 2,
-    "entries_today": 0,
-    "max_entries_per_day": 2,
-    "n_candidates": 22,
-    "n_exact_atm_wings": 22,
-    "n_wings_in": 22,
-    "reason": "andgate_not_met",
-    "week": "2026-08-10"
-  }
-}
-```
-
-### D9 - hold then continue to TP
-
-After B1 + B2 (`hold`), send B3 - trade stays open through hold marks until TP/rev/15m.
-
----
-
-## Backtest parity check
-
-Compared against  
-`data/backtests/v1/nifty/one_leg_buy_next_andgate_0945_1400_10_15_20_30m_rolling_2022_2026_tuned_dsp005_tp6_rev005_max2_cd15/trade_sheet_all_latest.csv`  
-(same notebook lock: thr 0.60/0.70, dsp0.05, TP6, rev0.05, max2, **cd15**).
-
-API entry bodies use **raw-style 22 wings** (no client greeks) built from `NIFTY_OPTION_PROCESSED` at the BT `signal_bar`, with `use_joined_features: true`.
-
-### Important lag-1 difference
-
-| | Backtest | Live API `/decide` |
-|--|----------|---------------------|
-| Signal minute | `signal_bar` | request `datetime` |
-| Fill minute | **next minute** (`entry_clock`) | currently same as request `datetime` |
-| `entry_premium` | option close at **fill** | option close at **signal** bar |
-| Hold / cooldown clock | from **fill** / exit+15m vs **fill** | from API `entry_ts` / exit+15m vs **signal** |
-
-API enter responses already note: `lag-1: treat this bar as SIGNAL; fill next minute`.  
-**Wing selection (side / wing_k / strike) and model preds match the backtest signal bar** when the API is allowed to enter.  
-Premiums differ by design (fill vs signal).
-
-### Multi-date parity (latest run — raw wings)
-
-Flask test-client parity (`_parity_multi_date_results.json`, regen: `python _parity_multi_date.py`): **10/10** enter side·wing·strike, **10/10** `pred_p_15m`.
-
-| Date | Signal | BT side/wing/strike | API action | p15 BT / API | prem BT (fill) / API (signal) | Match |
-|------|--------|---------------------|------------|--------------|-------------------------------|-------|
-| 2026-01-07 | 12:02:00 | PE/0/26100 | enter PE:0 | 0.7110 / 0.7110 | 117.6 / 116.65 | OK |
-| 2026-01-16 | 09:55:00 | CE/9/26200 | enter CE:9 | 0.6426 / 0.6426 | 41.5 / 41.25 | OK |
-| 2026-03-06 | 13:02:00 | PE/3/24450 | enter PE:3 | 0.6081 / 0.6081 | 266.2 / 266.4 | OK |
-| 2026-04-02 | 10:31:00 | PE/8/21800 | enter PE:8 | 0.6070 / 0.6070 | 281.6 / 285.0 | OK |
-| 2026-05-11 | 10:04:00 | PE/0/23900 | enter PE:0 | 0.6601 / 0.6601 | 255.55 / 256.95 | OK |
-| 2026-06-05 | 13:59:00 | PE/8/22950 | enter PE:8 | 0.6004 / 0.6004 | 94.95 / 90.15 | OK |
-| 2026-07-15 | 12:56:00 | PE/1/24000 | enter PE:1 | 0.7152 / 0.7152 | 244.4 / 230.4 | OK |
-| 2026-08-12 | 11:05:00 | PE/6/24000 | enter PE:6 | 0.6037 / 0.6037 | 72.6 / 74.1 | OK |
-| 2026-08-19 | 09:49:00 | PE/10/23600 | enter PE:10 | 0.6260 / 0.6260 | 30.3 / 31.2 | OK |
-| 2026-08-20 | 13:59:00 | CE/6/24550 | enter CE:6 | 0.6499 / 0.6499 | 65.85 / 66.0 | OK |
-
-### Extended examples (more days / exits)
-
-Extended live run (`_parity_more_examples.json`): compared=14, wing_match=10, pred_match=10, exit_reason_match=7.
-
-| Date | i | BT signal | BT side/wing/strike | API match wing | preds | exit_reason BT -> API | fill_return~BT |
-|------|---|-----------|---------------------|----------------|-------|-----------------------|----------------|
-| 2026-05-18 | 1 | 10:37 | CE/5/23700 | YES | YES | rev_spot -> rev_spot | NO |
-| 2026-05-21 | 1 | 11:25 | PE/8/23300 | YES | YES | rev_spot -> rev_spot | NO |
-| 2026-05-21 | 2 | 11:42 | - | FAIL | - | API did not enter: http=200 result={'action': 'no_entry', 'c | - |
-| 2026-06-09 | 1 | 10:42 | PE/5/22900 | YES | YES | take_profit -> take_profit | YES |
-| 2026-06-09 | 2 | 11:04 | PE/5/22900 | YES | YES | hold_15m -> hold_15m | YES |
-| 2026-06-12 | 1 | 11:08 | PE/6/23050 | YES | YES | hold_15m_feat -> hold_15m | NO |
-| 2026-06-12 | 2 | 11:38 | - | FAIL | - | API did not enter: http=200 result={'action': 'no_entry', 'c | - |
-| 2026-07-21 | 1 | 12:31 | PE/3/24000 | YES | YES | hold_15m -> hold_15m | YES |
-| 2026-07-21 | 2 | 13:04 | PE/7/23800 | YES | YES | hold_15m -> rev_spot | YES |
-| 2026-07-22 | 1 | 10:51 | - | FAIL | - | incomplete wings at 2026-07-22 10:51:00: 21 | - |
-| 2026-07-24 | 1 | 13:03 | CE/4/24000 | YES | YES | hold_15m -> hold_15m | YES |
-| 2026-08-19 | 1 | 09:49 | PE/10/23600 | YES | YES | hold_15m -> hold_15m | YES |
-| 2026-08-19 | 2 | 10:19 | - | FAIL | - | API did not enter: http=200 result={'action': 'no_entry', 'c | - |
-| 2026-08-20 | 1 | 13:59 | CE/6/24550 | YES | YES | hold_15m -> None | YES |
-
-Raw JSON: `_parity_multi_date_results.json` · `_parity_more_examples.json`  
-Regen: `python _parity_multi_date.py` · `python _parity_more_examples.py` (server optional for multi-date; more-examples needs `:8088`).
-
-### 2026-08-12 - matches wing selection
-
-| | Backtest trade 1 | API A1 @ 11:05 | Backtest trade 2 | API A3 @ 13:43 |
-|--|------------------|----------------|------------------|----------------|
-| signal | 11:05 | 11:05 | 13:43 | 13:43 |
-| fill (BT) | 11:06 | (API uses 11:05) | 13:44 | (API uses 13:43) |
-| side / wing / strike | PE / 6 / 24000 | PE / 6 / 24000 | PE / 8 / 23900 | PE / 8 / 23900 |
-| entry_premium | **72.6** (fill) | **74.1** (signal) | **53.6** (fill) | **53.8** (signal) |
-| exit | 11:21 @ 70.85 hold_15m | 11:21 @ 70.85 hold_15m | 13:59 @ 53.90 hold_15m | 13:59 @ 53.90 hold_15m |
-| side/wing/strike match | | **YES** | | **YES** |
-| pred_p_* match signal | | **YES** | | **YES** |
-
-```json
-[
-  {
-    "trade_date": "2026-08-12",
-    "backtest_entry_i": 1,
-    "backtest": {
-      "signal_bar": "11:05",
-      "entry_clock": "11:06",
-      "side": "PE",
-      "wing_k": 6.0,
-      "strike": 24000.0,
-      "entry_premium": 72.6,
-      "exit_clock": "11:21",
-      "exit_premium": 70.85,
-      "exit_reason": "hold_15m",
-      "exit_return_pct": -3.381508435782492,
-      "rank_score": 0.6485692683058717,
-      "pred": {
-        "10m": 0.63099960457732,
-        "15m": 0.6036873224542799,
-        "20m": 0.614595792361673,
-        "30m": 0.7449943538302136
-      }
-    },
-    "api_call_datetime": "2026-08-12 11:05:00",
-    "api": {
-      "action": "enter",
-      "side": "PE",
-      "wing_k": 6,
-      "strike": 24000.0,
-      "entry_premium": 74.1,
-      "entry_ts": "2026-08-12 11:05:00",
-      "rank_score": 0.6485692683058717,
-      "pred": {
-        "10m": 0.63099960457732,
-        "15m": 0.6036873224542799,
-        "20m": 0.614595792361673,
-        "30m": 0.7449943538302136
-      }
-    },
-    "match_side_wing_strike": true,
-    "note": "Backtest fills next minute after signal_bar (lag-1). API /decide datetime is treated as signal+entry_ts with signal-bar option_close as entry_premium, so premiums/returns can differ while side/wing/strike should match signal_bar."
-  },
-  {
-    "trade_date": "2026-08-12",
-    "backtest_entry_i": 2,
-    "backtest": {
-      "signal_bar": "13:43",
-      "entry_clock": "13:44",
-      "side": "PE",
-      "wing_k": 8.0,
-      "strike": 23900.0,
-      "entry_premium": 53.6,
-      "exit_clock": "13:59",
-      "exit_premium": 53.9,
-      "exit_reason": "hold_15m",
-      "exit_return_pct": -0.4408925521645452,
-      "rank_score": 0.6885744618849345,
-      "pred": {
-        "10m": 0.6487967104844106,
-        "15m": 0.6924151903670216,
-        "20m": 0.705765818869696,
-        "30m": 0.7073201278186099
-      }
-    },
-    "api_call_datetime": "2026-08-12 13:43:00",
-    "api": {
-      "action": "enter",
-      "side": "PE",
-      "wing_k": 8,
-      "strike": 23900.0,
-      "entry_premium": 53.8,
-      "entry_ts": "2026-08-12 13:43:00",
-      "rank_score": 0.6885744618849345,
-      "pred": {
-        "10m": 0.6487967104844106,
-        "15m": 0.6924151903670216,
-        "20m": 0.705765818869696,
-        "30m": 0.7073201278186099
-      }
-    },
-    "match_side_wing_strike": true,
-    "note": "Backtest fills next minute after signal_bar (lag-1). API /decide datetime is treated as signal+entry_ts with signal-bar option_close as entry_premium, so premiums/returns can differ while side/wing/strike should match signal_bar."
-  }
-]
-```
-
-### 2026-08-19 - aligned signal 09:49
-
-```json
-{
-  "B_signal_0949": {
-    "ok": true,
-    "http_ok": true,
-    "datetime": "2026-08-19 09:49:00",
-    "mode": "entry",
-    "feature_source": "joined_cache",
-    "entries_today": 1,
-    "entries_remaining": 1,
-    "max_entries_per_day": 2,
-    "result": {
-      "action": "enter",
-      "d_spot_pct_0916": -0.06760554015636444,
-      "entries_remaining": 1,
-      "entries_today": 1,
-      "entry_details": {
-        "entry_i": 1,
-        "entry_premium": 31.2,
-        "entry_spot": 24094.15,
-        "entry_ts": "2026-08-19 09:49:00",
-        "expiry": "2026-09-01",
-        "side": "PE",
-        "strike": 23600.0,
-        "wing_k": 10
-      },
-      "entry_i": 1,
-      "entry_premium": 31.2,
-      "entry_spot": 24094.15,
-      "entry_ts": "2026-08-19 09:49:00",
-      "expiry": "2026-09-01",
-      "max_entries_per_day": 2,
-      "note": "lag-1: treat this bar as SIGNAL; fill next minute. Pass entry_details on every exit call.",
-      "pred": {
-        "10m": 0.6425074629147144,
-        "15m": 0.6260038501160963,
-        "20m": 0.6608538955054151,
-        "30m": 0.7585617400180656
-      },
-      "rank_score": 0.6719817371385729,
-      "side": "PE",
-      "strike": 23600.0,
-      "thr": {
-        "10m": 0.6,
-        "15m": 0.6,
-        "20m": 0.6,
-        "30m": 0.7
-      },
-      "week": "2026-08-17",
-      "wing_k": 10
-    },
-    "entry_details": {
-      "entry_i": 1,
-      "entry_premium": 31.2,
-      "entry_spot": 24094.15,
-      "entry_ts": "2026-08-19 09:49:00",
-      "expiry": "2026-09-01",
-      "side": "PE",
-      "strike": 23600.0,
-      "wing_k": 10
-    }
-  },
-  "backtest_trade_1_signal": "09:49",
-  "match_side_wing_strike": true,
-  "backtest": {
-    "side": "PE",
-    "wing_k": 10.0,
-    "strike": 23600.0,
-    "entry_premium_fill": 30.3
-  },
-  "api": {
-    "side": "PE",
-    "wing_k": 10,
-    "strike": 23600.0,
-    "entry_premium_signal_bar": 31.2
-  }
-}
-```
-
-Scenario B (enter @ 10:05 then TP) is a **mechanics demo**, not the BT day path:
-
-```text
-Backtest first trade signals 09:49 / fills 09:50 PE10, exits hold_15m at 10:05. API Scenario B starts flat at 10:05 and can enter PE10 then — that is a demo path for take_profit mechanics, not the same session state as the backtest day path. For parity use signal bars 09:49 and 10:19 after respecting open trade + cooldown.
-```
-
----
-
-## Quick checklist
-
-- [ ] Entry wings are **raw** (no `iv`/`delta`/`vega`/`gamma`) — 22 CE+PE
-- [ ] A5 -> `max_entries_reached`
-- [ ] B3 -> `take_profit` and `premium_return_pct > 0`
-- [ ] B-alt -> `hold_15m` and `premium_return_pct > 0`
-- [ ] C1 -> `in_cooldown_period` with `free_at` / `minutes_remaining`
-- [ ] C2 -> after `free_at`, reason is **not** `in_cooldown_period`
-- [ ] B2 -> `hold`
-- [ ] D1-D6 -> 400 validation errors
-- [ ] D7 -> `already_in_trade`
-- [ ] D8 -> `andgate_not_met`
-- [ ] Aug-12 side/wing/strike matches backtest signal bars
-- [ ] Aug-19 09:49 side/wing/strike matches backtest
-- [ ] Multi-date parity: wing/pred matches on successful enters
-
-**Automated:**
+## Responses
+
+| `action` | `reason` | Meaning |
+|----------|----------|---------|
+| `no_entry` | `warmup` | 09:15–09:45; minute stored |
+| `no_entry` | `stored` | After 14:00 with no open trade |
+| `no_entry` | `andgate_not_met` | No wing passed the entry rules |
+| `no_entry` | `in_cooldown_period` | Waiting for `free_at` |
+| `no_entry` | `max_entries_reached` | Both entries used |
+| `no_entry` | `missing_signal_minute`, `missing_spot_0916` | The previous minute or the 09:16 minute was not sent |
+| `no_entry` | `no_exact_wings`, `no_fill_price` | Needed option prices were unavailable |
+| `enter` | `enter` | Open the trade and keep `entry` |
+| `hold` | `hold` | Stay in the trade; `exit_at` is the latest exit time |
+| `exit` | `take_profit`, `rev_spot`, `hold_15m` | Close the trade |
+
+## Scheduled jobs (IST)
+
+| Job | When | What it does |
+|-----|------|--------------|
+| `daily_eod` | Mon–Fri **18:00** | Updates processed options and labels missing days in the target. Skips NSE holidays |
+| `weekly_train` | Sunday **18:30** | Trains next Monday's models |
+
+Check them with `GET /data/daily/status` and `GET /train/weekly/status`. Details are in `README.md`.
+
+## Endpoints
+
+| Method | Path | Role |
+|--------|------|------|
+| GET | `/health` | Loaded week, mode and session |
+| GET | `/strategy/config` | Strategy settings and API time window |
+| POST | `/models/load` | Load one week's models |
+| POST | `/session/prepare` | Prepare the trading day |
+| POST | `/session/reset` | Prepare and wipe the day's trades |
+| GET | `/session/status` | Session state and stored minutes |
+| POST | `/decide` | Store the minute and enter, hold or exit |
+| POST | `/trade/force_flat` | Clear the open trade |
+| GET | `/cache/status` | Day cache contents |
+| POST | `/cache/upsert` | Supply prior-day data by hand |
+| POST | `/cache/clear` | Clear the day cache |
+| GET | `/data/source` | Data mode and schedule |
+| GET | `/data/daily/status` | Scheduled jobs, next runs and last daily result |
+| POST | `/data/parquet/compact` | Merge day shards into yearly files |
+| POST | `/data/overlay/materialize` | Write the hybrid training overlay |
+| POST | `/train/weekly` | Manual weekly training |
+| GET | `/train/weekly/status` | Last weekly run |
+| GET | `/train/validate` | Check the training setup |
+
+## Testing
 
 ```bash
-python _parity_multi_date.py          # BT vs API, several dates (test client)
-python _run_scenario_tests.py         # needs python app.py on :8088
+python smoke_test.py
+python test_local_api_full.py --inprocess --n 5
+python test_live_hybrid_day.py 2026-12-23   # against a running API
 ```
 
-Writes `_parity_multi_date_results.json` / `_scenario_test_results.json`.
-
----
-
-## Fixture index
-
-| File | Use |
-|------|-----|
-| `_postman_real_enter.json` | **Canonical full entry** (22 raw wings) — A1 |
-| `_run_scenario_tests.py` | automated A/B/C/D live suite |
-| `_scenario_test_results.json` | last automated pass/fail report |
-| `_parity_multi_date.py` | multi-date BT parity (raw wings) |
-| `_parity_multi_date_results.json` | latest multi-date parity table |
-| `_postman_scenario_a_exit1.json` | A2 |
-| `_postman_real_enter2.json` | A3 |
-| `_postman_scenario_a_exit2.json` | A4 |
-| `_postman_third_entry_fail.json` | A5 / D8 |
-| `_postman_positive_tp_entry.json` | B1 |
-| `_postman_hold.json` | B2 |
-| `_postman_positive_tp_exit.json` | B3 |
-| `_postman_positive_hold_entry.json` | B-alt enter |
-| `_postman_positive_hold_exit.json` | B-alt exit (+1.86%) |
-| `_postman_cooldown_entry.json` | C1 |
-| `_postman_parity_20260819_0949_entry.json` | Aug-19 BT signal parity |
-| `_postman_edge_outside_window.json` | D3 |
-| `_postman_edge_missing_wings.json` | D4 |
-| `_postman_edge_missing_oi_volume.json` | D5 |
-| `_postman_edge_exit_no_entry_details.json` | D6 |
-| `_api_scenario_outputs.json` | captured live outputs + parity |
-| `_parity_more_examples.json` | extended BT vs API comparison |
-| `_postman_feed_minute.json` | POST /feed/minute full body |
+Rebuild the Word copies with `python _md_to_doc.py`.

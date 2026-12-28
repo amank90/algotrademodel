@@ -185,6 +185,11 @@ def _raw_candidates_for(ts: pd.Timestamp, expiry: str, wings: list[int]) -> list
     return _raw_candidates(ts, expiry, wings)
 
 
+def _wings(cands: list[dict]) -> list[dict]:
+    keys = ("wing_k", "pe_strike", "ce_strike", "pe_close", "ce_close")
+    return [{k: c[k] for k in keys} for c in cands]
+
+
 def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]:
     rows: list[dict] = []
     sheet = pd.read_csv(BT_OUT_DIR / "trade_sheet_all.csv")
@@ -197,7 +202,7 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
     exp = str(tr["ExpiryDate"])
     week = str(tr["oot_monday"])
     entry_ts = pd.Timestamp(tr["entry_datetime"]).floor("min")
-    wings = list(STRATEGY["wings_allow"])
+    wings = list(STRATEGY["wing_universe"])
 
     print(f"\n=== ENDPOINT SUITE (strangle) trade_date={td} week={week} entry={entry_ts} ===")
 
@@ -206,7 +211,6 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
         ("health", "/health"),
         ("strategy_config", "/strategy/config"),
         ("data_source", "/data/source"),
-        ("feed_status", "/feed/status"),
         ("session_status", "/session/status"),
         ("train_weekly_status", "/train/weekly/status"),
     ]:
@@ -283,50 +287,14 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
     if not cands:
         raise RuntimeError(f"no raw candidates at {entry_ts}")
 
-    feed_body = {
+    decide_body = {
         "datetime": str(entry_ts),
         "expiry": exp,
         "spot_close": spot_px,
         "spot_high": spot_hi,
         "spot_low": spot_lo,
         "vix_close": vix_px if vix_px is not None else 15.0,
-        "pe_close": float(cands[0]["pe_close"]),
-        "ce_close": float(cands[0]["ce_close"]),
-        "pe_strike": float(cands[0]["pe_strike"]),
-        "ce_strike": float(cands[0]["ce_strike"]),
-        "update_session": True,
-    }
-    code, body = client.post("/feed/minute", feed_body)
-    _record(
-        rows,
-        name="feed_minute",
-        method="POST",
-        path="/feed/minute",
-        code=code,
-        body=body,
-        input_summary={k: feed_body[k] for k in ("datetime", "expiry", "spot_close", "vix_close")},
-    )
-    code, body = client.get("/feed/minute", datetime=str(entry_ts))
-    _record(
-        rows,
-        name="feed_minute_get",
-        method="GET",
-        path="/feed/minute",
-        code=code,
-        body=body,
-        input_summary={"datetime": str(entry_ts)},
-    )
-
-    # Entry decide
-    decide_body = {
-        "mode": "entry",
-        "datetime": str(entry_ts),
-        "expiry": exp,
-        "spot_close": spot_px,
-        "spot_high": spot_hi,
-        "spot_low": spot_lo,
-        "vix_close": vix_px,
-        "candidates": cands,
+        "wings": _wings(cands),
     }
     code, body = client.post("/decide", decide_body)
     _record(
@@ -336,49 +304,23 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
         path="/decide",
         code=code,
         body=body,
-        input_summary={
-            "mode": "entry",
-            "datetime": str(entry_ts),
-            "n_candidates": len(cands),
-            "wings": [c["wing_k"] for c in cands],
-        },
+        input_summary={"datetime": str(entry_ts), "wings": [c["wing_k"] for c in cands]},
     )
-    entry_details = body.get("entry_details") or (body.get("result") or {}).get("entry_details")
 
-    # Exit decide (if we have entry_details from enter, else fabricate from BT)
-    if not entry_details:
-        entry_details = {
-            "wing_k": int(tr["wing_k"]),
-            "pe_strike": float(tr["pe_strike"]),
-            "ce_strike": float(tr["ce_strike"]),
-            "entry_ts": str(entry_ts),
-            "entry_premium": float(tr.get("entry_premium", cands[0]["pe_close"] + cands[0]["ce_close"])),
-            "p120": float(tr["p120"]),
-            "thr_applied": float(tr["thr_entry"]),
-        }
-    # next 5m mark for exit clock
-    exit_ts = entry_ts + pd.Timedelta(minutes=5)
-    exit_body = {
-        "mode": "exit",
-        "datetime": str(exit_ts),
-        "expiry": exp,
-        "spot_close": spot_px,
-        "vix_close": vix_px,
-        "pe_close": float(cands[0]["pe_close"]),
-        "ce_close": float(cands[0]["ce_close"]),
-        "entry_details": entry_details,
-        "p_path": 0.99,
-    }
-    code, body = client.post("/decide", exit_body)
-    _record(
-        rows,
-        name="decide_exit",
-        method="POST",
-        path="/decide",
-        code=code,
-        body=body,
-        input_summary={"mode": "exit", "datetime": str(exit_ts)},
-    )
+    entry = body.get("entry")
+    if entry:
+        exit_ts = entry_ts + pd.Timedelta(minutes=5)
+        exit_body = {**decide_body, "datetime": str(exit_ts), "entry": entry}
+        code, body = client.post("/decide", exit_body)
+        _record(
+            rows,
+            name="decide_exit",
+            method="POST",
+            path="/decide",
+            code=code,
+            body=body,
+            input_summary={"datetime": str(exit_ts), "entry": entry},
+        )
 
     code, body = client.post("/trade/force_flat", {})
     _record(rows, name="force_flat", method="POST", path="/trade/force_flat", code=code, body=body)
@@ -439,7 +381,7 @@ def run_random_parity(client: ApiClient, *, n: int, seed: int) -> dict[str, Any]
 
     spot = load_spot()
     vix = load_vix()
-    wings = list(STRATEGY["wings_allow"])
+    wings = list(STRATEGY["wing_universe"])
     results: list[dict] = []
 
     for d in picked:
@@ -482,44 +424,29 @@ def run_random_parity(client: ApiClient, *, n: int, seed: int) -> dict[str, Any]
             continue
 
         body = {
-            "mode": "entry",
             "datetime": str(entry_ts),
             "expiry": exp,
             "spot_close": float(srow["Close"].iloc[0]),
             "spot_high": float(srow["High"].iloc[0]),
             "spot_low": float(srow["Low"].iloc[0]),
             "vix_close": float(vrow["vix_close"].iloc[0]) if len(vrow) else None,
-            "candidates": cands,
+            "wings": _wings(cands),
         }
         code, ent = client.post("/decide", body)
-        res = ent.get("result") or {}
-        ed = ent.get("entry_details") or res.get("entry_details") or {}
-        entered = res.get("action") == "enter" and bool(ed)
-        case["api"] = {
-            "action": res.get("action"),
-            "wing_k": ed.get("wing_k"),
-            "p120": ed.get("p120"),
-            "feature_source": ent.get("feature_source"),
-        }
+        ed = ent.get("entry") or {}
+        entered = ent.get("action") == "enter" and bool(ed)
+        case["api"] = {"action": ent.get("action"), "wing_k": ent.get("wing_k"), "p120": ent.get("p120")}
         case["checks"]["enter_action"] = entered
         if entered:
-            case["checks"]["enter_wing_match"] = int(ed["wing_k"]) == int(tr["wing_k"])
-            case["checks"]["enter_p120_match"] = abs(float(ed["p120"]) - float(tr["p120"])) < 1e-6
-            case["checks"]["enter_thr_match"] = (
-                abs(float(ed.get("thr_applied", load.get("thr_applied"))) - float(tr["thr_entry"]))
-                < 1e-9
-            )
+            case["checks"]["enter_wing_match"] = int(ent["wing_k"]) == int(tr["wing_k"])
+            case["checks"]["enter_p120_match"] = abs(float(ent["p120"]) - float(tr["p120"])) < 1e-6
+            case["checks"]["enter_thr_match"] = abs(float(ent["thr"]) - float(tr["thr_entry"])) < 1e-9
             case["checks"]["enter_strikes_match"] = (
                 abs(float(ed["pe_strike"]) - float(tr["pe_strike"])) < 1e-6
                 and abs(float(ed["ce_strike"]) - float(tr["ce_strike"])) < 1e-6
             )
         else:
-            for k in (
-                "enter_wing_match",
-                "enter_p120_match",
-                "enter_thr_match",
-                "enter_strikes_match",
-            ):
+            for k in ("enter_wing_match", "enter_p120_match", "enter_thr_match", "enter_strikes_match"):
                 case["checks"][k] = False
         case["pass"] = all(v is True for v in case["checks"].values())
         results.append(case)

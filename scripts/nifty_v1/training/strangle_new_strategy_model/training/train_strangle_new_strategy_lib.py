@@ -95,6 +95,8 @@ class TrainConfig:
     skip_existing: bool = True
     max_weeks: int | None = None
     hold_last_oot_week: bool = True  # if True, last Mon–Fri week in span is not primary OOT
+    # Live/backlog: train exactly these OOT Mondays even if that week has no data yet.
+    oot_mondays: list[str] | None = None
     quiet_lgb: bool = True
     use_recency_weights: bool = True
     weight_half_life_days: float = 45.0
@@ -345,6 +347,29 @@ def mon_fri_weeks(dates: pd.Series) -> pd.DataFrame:
 
 
 def primary_oot_weeks(raw: pd.DataFrame, cfg: TrainConfig) -> pd.DataFrame:
+    explicit = getattr(cfg, "oot_mondays", None)
+    if explicit:
+        days = pd.Series(sorted(pd.to_datetime(raw["TradeDate"]).dt.normalize().unique()))
+        rows = []
+        for m in explicit:
+            mon = pd.Timestamp(m).normalize()
+            fri = mon + pd.Timedelta(days=4)
+            in_week = days[(days >= mon) & (days <= fri)]
+            rows.append(
+                {
+                    "monday": mon,
+                    "friday": fri,
+                    "n_days": int(len(in_week)),
+                    "first_day": pd.Timestamp(in_week.iloc[0]) if len(in_week) else pd.NaT,
+                    "last_day": pd.Timestamp(in_week.iloc[-1]) if len(in_week) else pd.NaT,
+                }
+            )
+        weeks = pd.DataFrame(rows)
+        print(
+            f"Requested OOT weeks: {len(weeks)} | "
+            f"{weeks['monday'].iloc[0].date()} -> {weeks['monday'].iloc[-1].date()}"
+        )
+        return weeks
     weeks = mon_fri_weeks(raw["TradeDate"])
     weeks = weeks.loc[
         (weeks["monday"] >= pd.Timestamp(cfg.oot_first_monday))
@@ -1027,14 +1052,15 @@ def run_rolling_oot(cfg: TrainConfig, raw: pd.DataFrame | None = None) -> pd.Dat
                 (raw["TradeDate"] >= oot_mon.normalize())
                 & (raw["TradeDate"] <= oot_fri.normalize())
             ].copy()
-            if train_df.empty or oot_df.empty:
+            allow_empty_oot = bool(getattr(cfg, "oot_mondays", None))
+            if train_df.empty or (oot_df.empty and not allow_empty_oot):
                 raise ValueError(f"empty train/oot train={len(train_df)} oot={len(oot_df)}")
 
             fit_df, val_df, n_fit_days, n_val_days = split_fit_val(train_df, cfg)
             pos_rate_train = float(train_df[cfg.label_col].mean())
             pos_rate_fit = float(fit_df[cfg.label_col].mean())
             pos_rate_val = float(val_df[cfg.label_col].mean())
-            pos_rate_oot = float(oot_df[cfg.label_col].mean())
+            pos_rate_oot = float(oot_df[cfg.label_col].mean()) if len(oot_df) else float("nan")
             n_train_rows = int(len(train_df))
             n_fit_rows = int(len(fit_df))
             n_val_rows = int(len(val_df))
@@ -1056,21 +1082,24 @@ def run_rolling_oot(cfg: TrainConfig, raw: pd.DataFrame | None = None) -> pd.Dat
             gc.collect()
 
             Xv, _ = xy(val_df, feature_cols, cfg.label_col, cat_features)
-            Xo, _ = xy(oot_df, feature_cols, cfg.label_col, cat_features)
             # slim frames for threshold sweep only
             scored_val = val_df[[cfg.label_col, cfg.return_col]].copy()
-            scored_oot = oot_df[[cfg.label_col, cfg.return_col]].copy()
             scored_val[PRED_COL] = predict_proba(model, Xv)
-            scored_oot[PRED_COL] = predict_proba(model, Xo)
-            del Xv, Xo, fit_df, val_df, oot_df
+            sweep_val = threshold_sweep(scored_val, PRED_COL, cfg.label_col, cfg.return_col)
+            if len(oot_df):
+                Xo, _ = xy(oot_df, feature_cols, cfg.label_col, cat_features)
+                scored_oot = oot_df[[cfg.label_col, cfg.return_col]].copy()
+                scored_oot[PRED_COL] = predict_proba(model, Xo)
+                sweep_oot = threshold_sweep(scored_oot, PRED_COL, cfg.label_col, cfg.return_col)
+                del Xo, scored_oot
+            else:
+                sweep_oot = sweep_val.iloc[0:0].copy()
+            del Xv, scored_val, fit_df, val_df, oot_df
             gc.collect()
 
-            sweep_val = threshold_sweep(scored_val, PRED_COL, cfg.label_col, cfg.return_col)
-            sweep_oot = threshold_sweep(scored_oot, PRED_COL, cfg.label_col, cfg.return_col)
-            del scored_val, scored_oot
             chosen = pick_threshold(sweep_val, cfg)
             thr = float(chosen["thr"])
-            oot_at = sweep_oot.loc[np.isclose(sweep_oot["thr"], thr)]
+            oot_at = sweep_oot.loc[np.isclose(sweep_oot["thr"], thr)] if len(sweep_oot) else sweep_oot
             oot_row = oot_at.iloc[0].to_dict() if len(oot_at) else {}
 
             out = week_dir(cfg, oot_mon)

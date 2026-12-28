@@ -13,6 +13,10 @@ ANCHOR_0915 = dt_time(9, 15)
 ANCHOR_0916 = dt_time(9, 16)
 
 
+def _f(v: Any) -> float:
+    return float("nan") if v is None else float(v)
+
+
 @dataclass
 class SpotBar:
     ts: pd.Timestamp
@@ -180,20 +184,16 @@ class SessionState:
             for w in prior_eod_wings:
                 key = (str(w["side"]).upper(), int(w["wing_k"]))
                 self.prior_eod_wing[key] = {
-                    "iv": float(w.get("iv", np.nan)),
-                    "abs_delta": float(w.get("abs_delta", np.nan)),
-                    "vega": float(w.get("vega", np.nan)),
-                    "gamma": float(w.get("gamma", np.nan)),
-                    "credit_pct_spot": float(w.get("credit_pct_spot", np.nan)),
-                    "vix_close": float(w.get("vix_close", np.nan)),
-                    "spot": float(w.get("spot", np.nan)),
+                    c: _f(w.get(c))
+                    for c in ("iv", "abs_delta", "vega", "gamma", "credit_pct_spot", "vix_close", "spot")
                 }
         if wing_winrates:
+            self.wing_winrate = {}
             for w in wing_winrates:
                 key = (str(w["side"]).upper(), int(w["wing_k"]))
                 self.wing_winrate[key] = {
-                    "wing_winrate_3d": float(w.get("wing_winrate_3d", np.nan)),
-                    "wing_winrate_7d": float(w.get("wing_winrate_7d", np.nan)),
+                    "wing_winrate_3d": _f(w.get("wing_winrate_3d")),
+                    "wing_winrate_7d": _f(w.get("wing_winrate_7d")),
                 }
 
     def hydrate_from_cache(self, cache, *, up_to: pd.Timestamp | None = None) -> dict[str, Any]:
@@ -330,12 +330,23 @@ class SessionState:
             "day_feats": dict(self.day_feats),
             "n_wing_winrates": len(self.wing_winrate),
             "n_prior_eod_wings": len(self.prior_eod_wing),
-            "feed_may_start_at": "09:45",
+            "feed_may_start_at": "09:15",
             "from_cache": hydrate_info,
             "entries_preserved": bool(preserve),
             **self.entries_status(),
-            "note": "spot_0916/vix_0916 come from cache (needed for d_spot_pct_0916 AND-gate); do not pass on live /decide",
+            "note": "Call /decide every minute from 09:15; spot_0916/vix_0916 are taken from those minutes.",
         }
+
+    def reset_rings(self) -> None:
+        """Clear intraday spot/VIX/wing rings and SR state, keeping priors and trades."""
+        blank = SessionState()
+        for k in (
+            "spot_bars", "vix_by_min", "wing_hist", "spot_0915", "spot_0916", "vix_0916",
+            "_path_acc", "_prev_close", "_sess_hi", "_sess_lo", "_tp_sum", "_tp_n",
+            "_up_break_min", "_dn_break_min", "_up_break_px", "_dn_break_px",
+            "_false_up_until", "_false_dn_until", "_false_up_level", "_false_dn_level", "_hist",
+        ):
+            setattr(self, k, getattr(blank, k))
 
     def _minute_of(self, ts: pd.Timestamp) -> int:
         return int(ts.hour * 60 + ts.minute)

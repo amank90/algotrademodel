@@ -148,17 +148,11 @@ def _record(
         )
         if k in body
     }
-    if "result" in body and isinstance(body["result"], dict):
-        slim["result_action"] = body["result"].get("action")
-        slim["result_reason"] = body["result"].get("reason")
-    if "entry_details" in body:
-        ed = body["entry_details"] or {}
-        slim["entry"] = {
-            "side": ed.get("side"),
-            "wing_k": ed.get("wing_k"),
-            "strike": ed.get("strike"),
-            "pred": (body.get("result") or {}).get("pred"),
-        }
+    if "action" in body:
+        slim["result_action"] = body.get("action")
+        slim["result_reason"] = body.get("reason")
+    if "entry" in body:
+        slim["entry"] = {**(body["entry"] or {}), "wing_k": body.get("wing_k"), "pred": body.get("pred")}
     row = {
         "name": name,
         "method": method,
@@ -225,7 +219,6 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
         ("cache_status", "/cache/status"),
         ("strategy_config", "/strategy/config"),
         ("data_source", "/data/source"),
-        ("feed_status", "/feed/status"),
         ("session_status", "/session/status"),
         ("train_weekly_status", "/train/weekly/status"),
     ]:
@@ -334,55 +327,7 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
         "vix_close": float(vix_px) if np.isfinite(vix_px) else None,
         "wings": wings,
     }
-    code, body = client.post("/session/tick", snap)
-    _record(
-        rows,
-        name="session_tick",
-        method="POST",
-        path="/session/tick",
-        code=code,
-        body=body,
-        input_summary={"datetime": str(signal_ts), "n_wings": len(wings)},
-    )
-
-    feed_body = {**snap, "update_session": True}
-    code, body = client.post("/feed/minute", feed_body)
-    _record(
-        rows,
-        name="feed_minute",
-        method="POST",
-        path="/feed/minute",
-        code=code,
-        body=body,
-        input_summary={"datetime": str(signal_ts), "n_wings": len(wings)},
-    )
-    code, body = client.get("/feed/minute", datetime=str(signal_ts))
-    _record(
-        rows,
-        name="feed_minute_get",
-        method="GET",
-        path="/feed/minute",
-        code=code,
-        body=body,
-        input_summary={"datetime": str(signal_ts)},
-    )
-
-    code, body = client.post("/features/preview", snap)
-    _record(
-        rows,
-        name="features_preview",
-        method="POST",
-        path="/features/preview",
-        code=code,
-        body=body,
-        input_summary={"datetime": str(signal_ts), "n_wings": len(wings)},
-    )
-
-    decide_body = {
-        "mode": "entry",
-        "use_joined_features": False,
-        **snap,
-    }
+    decide_body = snap
     code, body = client.post("/decide", decide_body)
     _record(
         rows,
@@ -392,14 +337,13 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
         code=code,
         body=body,
         input_summary={
-            "mode": "entry",
             "datetime": str(signal_ts),
             "n_wings": len(wings),
             "bt": f"{tr['side']}{int(tr['wing_k'])}",
         },
     )
-    entry_details = body.get("entry_details") or (body.get("result") or {}).get("entry_details")
-    if not entry_details:
+    entry = body.get("entry")
+    if not entry:
         # fabricate from BT for exit endpoint coverage
         hit = next(
             (
@@ -410,38 +354,10 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
             ),
             wings[0],
         )
-        entry_details = {
-            "side": str(tr["side"]).upper(),
-            "wing_k": int(tr["wing_k"]),
-            "strike": float(hit["strike"]),
-            "expiry": str(expiry.date()),
-            "entry_ts": str(signal_ts),
-            "entry_premium": float(hit["option_close"]),
-            "entry_spot": float(spot_px),
-            "entry_i": 1,
-        }
+        entry = {"side": hit["side"], "strike": float(hit["strike"]), "entry_premium": float(hit["option_close"])}
 
     exit_ts = signal_ts + pd.Timedelta(minutes=1)
-    exit_wing = {
-        "side": entry_details["side"],
-        "wing_k": int(entry_details["wing_k"]),
-        "strike": float(entry_details["strike"]),
-        "option_close": float(entry_details.get("entry_premium", wings[0]["option_close"])),
-        "oi": 0.0,
-        "volume": 0.0,
-    }
-    exit_body = {
-        "mode": "exit",
-        "datetime": str(exit_ts),
-        "expiry": str(expiry.date()),
-        "spot_close": float(spot_px),
-        "spot_high": float(spot_px),
-        "spot_low": float(spot_px),
-        "vix_close": float(vix_px) if np.isfinite(vix_px) else None,
-        "entry_details": entry_details,
-        "wings": [exit_wing],
-        "mark_option_close": float(exit_wing["option_close"]),
-    }
+    exit_body = {**snap, "datetime": str(exit_ts), "entry": entry}
     code, body = client.post("/decide", exit_body)
     _record(
         rows,
@@ -450,7 +366,7 @@ def run_endpoint_suite(client: ApiClient, *, skip_heavy: bool) -> dict[str, Any]
         path="/decide",
         code=code,
         body=body,
-        input_summary={"mode": "exit", "datetime": str(exit_ts)},
+        input_summary={"datetime": str(exit_ts), "entry": entry},
     )
 
     code, body = client.post("/trade/force_flat", {})
@@ -569,8 +485,6 @@ def run_random_parity(client: ApiClient, *, n: int, seed: int) -> dict[str, Any]
             continue
 
         body = {
-            "mode": "entry",
-            "use_joined_features": False,
             "datetime": str(signal_ts),
             "expiry": str(expiry.date()),
             "spot_close": float(spot_px),
@@ -580,17 +494,14 @@ def run_random_parity(client: ApiClient, *, n: int, seed: int) -> dict[str, Any]
             "wings": wings,
         }
         code, dec = client.post("/decide", body)
-        result = dec.get("result") or {}
-        ed = dec.get("entry_details") or result.get("entry_details") or {}
+        ed = dec.get("entry") or {}
         bt_side = str(tr["side"]).upper()
         bt_wing = int(float(tr["wing_k"]))
-        api_side = str(ed.get("side") or result.get("side") or "").upper() or None
-        api_wing = ed.get("wing_k")
-        if api_wing is None:
-            api_wing = result.get("wing_k")
+        api_side = str(ed.get("side") or "").upper() or None
+        api_wing = dec.get("wing_k")
         api_wing = int(api_wing) if api_wing is not None else None
-        action = result.get("action")
-        pred = result.get("pred") or {}
+        action = dec.get("action")
+        pred = dec.get("pred") or {}
         p15 = pred.get("15m")
         p15_ok = p15 is not None and abs(float(p15) - float(tr["pred_p_15m"])) < 1e-4
         enter_match = action == "enter" and api_side == bt_side and api_wing == bt_wing
@@ -599,8 +510,7 @@ def run_random_parity(client: ApiClient, *, n: int, seed: int) -> dict[str, Any]
                 "api": f"{action} {api_side}:{api_wing}",
                 "enter_match": bool(enter_match),
                 "p15_match": bool(p15_ok),
-                "reason": result.get("reason"),
-                "src": dec.get("feature_source"),
+                "reason": dec.get("reason") or dec.get("error"),
                 "http": code,
             }
         )

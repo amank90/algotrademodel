@@ -211,10 +211,6 @@ def _merge_combine_features(
             "ce_strike",
             "pe_close",
             "ce_close",
-            "pe_oi",
-            "ce_oi",
-            "pe_volume",
-            "ce_volume",
             "expiry",
             "spot_close",
         )

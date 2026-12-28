@@ -1,9 +1,13 @@
 """
-Standalone backlog trainer for short-strangle entry120 + path models (NOT Flask).
+Standalone backlog trainer for the short-strangle 3-model stack (NOT Flask):
+entry y90 + entry y120 + path y_exit.
 
-Trains only OOT weeks that are missing, through the last Monday whose prior
-Friday is covered by available option data. Complete weeks are skipped, so the
-2026 span is not rebuilt. Holiday Mondays with no session are left alone.
+Trains only OOT weeks that are missing, through the prediction week that follows
+the latest available option data. The previous week does not need a Friday
+session (holidays), and the prediction week itself needs no data yet, so next
+week's models can be trained over the weekend. A week is complete only when all
+three model folders have it; complete weeks are skipped, and within an
+incomplete week the notebook's SKIP_EXISTING skips any model already saved.
 
 Before training (and even when models are already current):
   1) append NIFTY_OPTION_PROCESSED only when raw NIFTY_OPTION is ahead, and
@@ -20,12 +24,11 @@ Before training (and even when models are already current):
 Pipeline notebook (same as weekly train / analogous to run_test_pipeline flow):
   `training/train_strangle_fwd_path_3model_lean_5m_rolling_oot.ipynb`
 patched for first missing OOT Monday → last data-supported week, SKIP_EXISTING=True,
-writes into API ENTRY + PATH rolling_6m trees.
+writes into the ENTRY90 + ENTRY(120) + PATH rolling_6m trees.
 
-Executors (--executor):
-  direct     (default) notebook_train_runner.py runs the code cells in-process;
-             skips the entry-90m cell unless --include-90m
-  papermill  full notebook via papermill (trains 90m too); writes executed .ipynb
+Executors (--executor), all train the three models:
+  direct     (default) notebook_train_runner.py runs the code cells in-process
+  papermill  full notebook via papermill; writes executed .ipynb
   nbconvert  full notebook via jupyter nbconvert
 
 Usage:
@@ -53,6 +56,7 @@ from typing import Any
 import pandas as pd
 
 from config import (
+    ENTRY90_MODEL_DIR,
     ENTRY_MODEL_DIR,
     PATH_MODEL_DIR,
     REPO_DIR,
@@ -148,9 +152,11 @@ def training_data_through(oot_monday: pd.Timestamp | str) -> pd.Timestamp:
 
 
 def last_oot_monday_supported_by(available_day: pd.Timestamp | str) -> pd.Timestamp:
-    """Last OOT Monday whose train_end Friday is on or before `available_day`."""
-    avail = pd.Timestamp(available_day).normalize()
-    return monday_of(avail + pd.Timedelta(days=3))
+    """OOT Monday of the week after the week holding `available_day`.
+
+    Any session in the previous week is enough, so a Friday holiday does not block.
+    """
+    return monday_of(available_day) + pd.Timedelta(days=7)
 
 
 def _ensure_path(path: Path) -> None:
@@ -229,10 +235,28 @@ def processed_session_dates(*, through: pd.Timestamp | None = None) -> set[pd.Ti
                 days.update(d for d in raw_days if d >= cutoff)
             else:
                 days.update(raw_days)
+    # Year rollover: a week can span Dec of last year and Jan of this year.
+    year = bounds.get("year")
+    if year is not None:
+        proc = _processed_lib()
+        prev_proc = proc.year_output_path(int(year) - 1)
+        prev_raw = proc.options_path_for_year(int(year) - 1)
+        cutoff = pd.Timestamp(year=int(year) - 1, month=12, day=1)
+        for fp in (prev_proc, prev_raw if _raw_ahead(proc, int(year) - 1) else None):
+            if fp is not None and fp.exists():
+                series = pd.to_datetime(pd.read_parquet(fp, columns=["Datetime"])["Datetime"])
+                series = series.loc[series >= cutoff]
+                days.update(pd.Timestamp(d).normalize() for d in series.dt.normalize().unique())
     if through is not None:
         limit = pd.Timestamp(through).normalize()
         days = {d for d in days if d <= limit}
     return days
+
+
+def _raw_ahead(proc, year: int) -> bool:
+    raw_max = proc._parquet_max_datetime(proc.options_path_for_year(year))
+    proc_max = proc._parquet_max_datetime(proc.year_output_path(year))
+    return raw_max is not None and (proc_max is None or raw_max > proc_max)
 
 
 def target_trade_dates() -> set[pd.Timestamp]:
@@ -246,12 +270,13 @@ def target_trade_dates() -> set[pd.Timestamp]:
 
 def week_is_complete(
     *,
+    entry90_dir: Path,
     entry_dir: Path,
     path_dir: Path,
     monday: pd.Timestamp | str,
 ) -> bool:
     name = pd.Timestamp(monday).strftime("%Y-%m-%d")
-    for root in (entry_dir, path_dir):
+    for root in (entry90_dir, entry_dir, path_dir):
         week_dir = root / name
         if not week_dir.is_dir():
             return False
@@ -261,75 +286,87 @@ def week_is_complete(
     return True
 
 
-def list_complete_weeks(*, entry_dir: Path, path_dir: Path) -> list[pd.Timestamp]:
+def _week_names(root: Path) -> set[str]:
+    return {
+        p.name
+        for p in root.iterdir()
+        if p.is_dir() and len(p.name) == 10 and p.name[4] == "-"
+    }
+
+
+def list_complete_weeks(
+    *, entry90_dir: Path, entry_dir: Path, path_dir: Path
+) -> list[pd.Timestamp]:
     weeks: list[pd.Timestamp] = []
-    if not entry_dir.is_dir() or not path_dir.is_dir():
+    roots = (entry90_dir, entry_dir, path_dir)
+    if not all(r.is_dir() for r in roots):
         return weeks
-    entry_names = {
-        p.name
-        for p in entry_dir.iterdir()
-        if p.is_dir() and len(p.name) == 10 and p.name[4] == "-"
-    }
-    path_names = {
-        p.name
-        for p in path_dir.iterdir()
-        if p.is_dir() and len(p.name) == 10 and p.name[4] == "-"
-    }
-    for name in sorted(entry_names & path_names):
+    names = set.intersection(*(_week_names(r) for r in roots))
+    for name in sorted(names):
         try:
             mon = pd.Timestamp(name).normalize()
         except Exception:
             continue
         if mon.weekday() != 0:
             continue
-        if week_is_complete(entry_dir=entry_dir, path_dir=path_dir, monday=mon):
+        if week_is_complete(
+            entry90_dir=entry90_dir, entry_dir=entry_dir, path_dir=path_dir, monday=mon
+        ):
             weeks.append(mon)
     return weeks
 
 
-def last_trained_monday(*, entry_dir: Path, path_dir: Path) -> pd.Timestamp | None:
-    weeks = list_complete_weeks(entry_dir=entry_dir, path_dir=path_dir)
+def last_trained_monday(
+    *, entry90_dir: Path, entry_dir: Path, path_dir: Path
+) -> pd.Timestamp | None:
+    weeks = list_complete_weeks(entry90_dir=entry90_dir, entry_dir=entry_dir, path_dir=path_dir)
     return weeks[-1] if weeks else None
 
 
 def missing_oot_mondays(
     *,
+    entry90_dir: Path,
     entry_dir: Path,
     path_dir: Path,
     target_oot: pd.Timestamp,
-    session_days: set[pd.Timestamp] | None = None,
     from_monday: pd.Timestamp | None = None,
 ) -> list[pd.Timestamp]:
-    """Incomplete OOT Mondays through target that have a session on that Monday.
+    """Incomplete OOT Mondays through target.
 
-    Complete weeks are omitted, so a 2026 catch-up does not retrain saved weeks.
-    Mondays with no option session are omitted: the trainer only emits a week
-    when that Monday is a trade date.
+    A week is incomplete if any of the three model folders lacks it. The OOT
+    Monday needs no option session: it may be in the future or a holiday.
+    Default start is the week after the last complete week, plus any earlier
+    week that only some of the three models have. Pass from_monday to fill
+    older gaps.
     """
     target = monday_of(target_oot)
-    complete = list_complete_weeks(entry_dir=entry_dir, path_dir=path_dir)
+    complete = list_complete_weeks(entry90_dir=entry90_dir, entry_dir=entry_dir, path_dir=path_dir)
+    out: set[pd.Timestamp] = set()
     if from_monday is not None:
         start = monday_of(from_monday)
     elif complete:
-        start = complete[0]
+        start = complete[-1] + pd.Timedelta(days=7)
+        done = set(complete)
+        for root in (entry90_dir, entry_dir, path_dir):
+            for name in _week_names(root):
+                mon = pd.Timestamp(name).normalize()
+                if mon.weekday() == 0 and complete[0] <= mon <= target and mon not in done:
+                    out.add(mon)
     else:
         start = target
-    if start > target:
-        return []
-    sessions = session_days if session_days is not None else processed_session_dates()
-    out: list[pd.Timestamp] = []
     cur = start
     while cur <= target:
-        if cur in sessions and not week_is_complete(
-            entry_dir=entry_dir, path_dir=path_dir, monday=cur
+        if not week_is_complete(
+            entry90_dir=entry90_dir, entry_dir=entry_dir, path_dir=path_dir, monday=cur
         ):
-            out.append(cur)
+            out.add(cur)
         cur = cur + pd.Timedelta(days=7)
-    return out
+    return sorted(out)
 
 
 def plan_backlog(
     *,
+    entry90_dir: Path,
     entry_dir: Path,
     path_dir: Path,
     asof: str | None = None,
@@ -351,13 +388,12 @@ def plan_backlog(
         else calendar_target
     )
     target = calendar_target if calendar_target <= data_target else data_target
-    last = last_trained_monday(entry_dir=entry_dir, path_dir=path_dir)
-    sessions = processed_session_dates(through=available_day)
+    last = last_trained_monday(entry90_dir=entry90_dir, entry_dir=entry_dir, path_dir=path_dir)
     missing = missing_oot_mondays(
+        entry90_dir=entry90_dir,
         entry_dir=entry_dir,
         path_dir=path_dir,
         target_oot=target,
-        session_days=sessions,
         from_monday=None if not from_monday else monday_of(from_monday),
     )
 
@@ -368,8 +404,10 @@ def plan_backlog(
     train_through = training_data_through(target)
     oot_first = missing[0] if missing else None
     return {
+        "entry90_model_dir": str(entry90_dir),
         "entry_model_dir": str(entry_dir),
         "path_model_dir": str(path_dir),
+        "entry90_group": entry90_dir.name,
         "entry_group": entry_dir.name,
         "path_group": path_dir.name,
         "asof": asof_s,
@@ -385,12 +423,19 @@ def plan_backlog(
         "oot_first_monday": None if oot_first is None else str(oot_first.date()),
         "up_to_date": len(missing) == 0,
         "option_bounds": bounds,
+        "data_note": (
+            f"latest option session {available_day.date()} is before {train_through.date()} "
+            "(holiday or data not loaded yet)"
+            if available_day is not None and available_day < train_through
+            else None
+        ),
         "note": (
             "target_oot_monday is the earlier of the calendar prediction Monday "
-            "and the last Monday whose prior Friday is covered by option data. "
-            "missing_weeks are incomplete session Mondays only; saved weeks are not rebuilt. "
+            "and the Monday after the week holding the latest option data. "
+            "missing_weeks are Mondays where any of entry y90 / entry y120 / path "
+            "lacks the week; complete weeks are not rebuilt. "
             "data_through is capped at the latest available option session. "
-            "Notebook trains entry y120 + path y_exit with SKIP_EXISTING."
+            "Notebook trains entry y90 + entry y120 + path y_exit with SKIP_EXISTING."
         ),
     }
 
@@ -701,6 +746,13 @@ def refresh_target_and_winrate(
         return out
 
     proc_lib = _processed_lib()
+    year = bounds.get("year")
+    if year is not None and _raw_ahead(proc_lib, int(year) - 1):
+        prev = proc_lib.update_processed_latest_year(year=int(year) - 1)
+        out["processed_prev_year"] = prev
+        if not prev.get("ok", True):
+            out["ok"] = False
+            return out
     if bounds.get("raw_ahead_of_processed"):
         proc = proc_lib.update_processed_latest_year()
     else:
@@ -796,8 +848,9 @@ def prepare_backlog_notebook(
     dest_nb: Path,
     oot_first_monday: str,
     data_through: str,
+    oot_mondays: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Patch rolling entry120+path notebook for backlog catch-up into API model dirs."""
+    """Patch rolling entry90+entry120+path notebook for backlog catch-up into API model dirs."""
     nb = json.loads(source_nb.read_text(encoding="utf-8"))
     monday = pd.Timestamp(oot_first_monday).normalize()
     through = pd.Timestamp(data_through).normalize()
@@ -822,6 +875,14 @@ def prepare_backlog_notebook(
             new_src = _replace_assign(new_src, name, expr)
             if new_src != before:
                 touched[name] += 1
+        if oot_mondays and "CFGPATH = " in new_src:
+            new_src = (
+                new_src.rstrip("\n")
+                + "\n\n# backlog: train these OOT Mondays even without data in that week\n"
+                + f"BACKLOG_OOT_MONDAYS = {list(oot_mondays)!r}\n"
+                + "for _cfg in (CFG90, CFG120, CFGPATH):\n"
+                + "    _cfg.oot_mondays = BACKLOG_OOT_MONDAYS\n"
+            )
         if new_src != src:
             cell["source"] = [ln + "\n" for ln in new_src.splitlines()]
 
@@ -840,10 +901,11 @@ def prepare_backlog_notebook(
                 "only if its labels changed"
             ),
             "combine": "append only missing/relabelled days within the training load window",
-            "models": "SKIP_EXISTING=True (entry y120 + path y_exit)",
+            "models": "SKIP_EXISTING=True (entry y90 + entry y120 + path y_exit)",
             "output": (
                 "data/models/v1/nifty/"
-                "strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m/YYYY-MM-DD/ "
+                "strangle_fwd_binary_lean_0945_1315_5m_y90_rolling_6m/YYYY-MM-DD/ "
+                "+ strangle_fwd_binary_lean_0945_1315_5m_y120_rolling_6m/YYYY-MM-DD/ "
                 "+ strangle_path_binary_lean_0945_1400_5m_y_exit_rolling_6m/YYYY-MM-DD/"
             ),
         },
@@ -857,12 +919,12 @@ def _executor_cmd(
     out_nb: Path,
     timeout_sec: int,
     cwd: Path,
+    entry90_dir: Path,
     entry_dir: Path,
     path_dir: Path,
-    include_90m: bool,
 ) -> list[str]:
     if executor == "direct":
-        cmd = [
+        return [
             sys.executable,
             "-u",
             str(_RUNNER),
@@ -870,12 +932,14 @@ def _executor_cmd(
             str(patched_nb),
             "--cwd",
             str(cwd),
+            "--include-90m",
+            "--expect-entry90-dir",
+            str(entry90_dir),
             "--expect-entry-dir",
             str(entry_dir),
             "--expect-path-dir",
             str(path_dir),
         ]
-        return cmd + (["--include-90m"] if include_90m else [])
     if executor == "papermill":
         return [
             sys.executable,
@@ -922,9 +986,9 @@ def run_notebook(
     timeout_sec: int,
     cwd: Path,
     executor: str = "direct",
+    entry90_dir: Path | None = None,
     entry_dir: Path | None = None,
     path_dir: Path | None = None,
-    include_90m: bool = False,
 ) -> dict[str, Any]:
     """Execute the patched notebook; stdout/stderr stream to <out_nb>.log."""
     cmd = _executor_cmd(
@@ -933,9 +997,9 @@ def run_notebook(
         out_nb=out_nb,
         timeout_sec=timeout_sec,
         cwd=cwd,
+        entry90_dir=Path(entry90_dir or ENTRY90_MODEL_DIR),
         entry_dir=Path(entry_dir or ENTRY_MODEL_DIR),
         path_dir=Path(path_dir or PATH_MODEL_DIR),
-        include_90m=include_90m,
     )
     log_fp = out_nb.with_suffix(".log")
     result: dict[str, Any] = {
@@ -974,6 +1038,7 @@ def run_notebook(
 
 def run_backlog(
     *,
+    entry90_dir: Path | None = None,
     entry_dir: Path | None = None,
     path_dir: Path | None = None,
     notebook: Path | None = None,
@@ -985,13 +1050,15 @@ def run_backlog(
     timeout_sec: int = 60 * 60 * 24,
     skip_target_catchup: bool = False,
     executor: str = "direct",
-    include_90m: bool = False,
     combine_since: str | None = None,
+    pre_train_check: Any = None,
 ) -> dict[str, Any]:
+    entry90_dir = Path(entry90_dir or ENTRY90_MODEL_DIR)
     entry_dir = Path(entry_dir or ENTRY_MODEL_DIR)
     path_dir = Path(path_dir or PATH_MODEL_DIR)
     notebook = Path(notebook or WEEKLY_PIPELINE_NOTEBOOK)
     plan = plan_backlog(
+        entry90_dir=entry90_dir,
         entry_dir=entry_dir,
         path_dir=path_dir,
         asof=asof,
@@ -1016,6 +1083,14 @@ def run_backlog(
         if not data_refresh.get("ok", True) and execute and not dry_run:
             out["ok"] = False
             out["error"] = "processed/target/combine catch-up failed"
+            return out
+
+    if pre_train_check is not None and execute and not dry_run:
+        check = pre_train_check(plan)
+        out["pre_train_check"] = check
+        if not check.get("ok"):
+            out["ok"] = False
+            out["error"] = check.get("error") or "pre-train data check failed"
             return out
 
     if plan["up_to_date"]:
@@ -1064,6 +1139,7 @@ def run_backlog(
         dest_nb=patched,
         oot_first_monday=oot_first,
         data_through=data_through,
+        oot_mondays=plan["missing_weeks"],
     )
     out["patch"] = patch_info
     if patch_info.get("missing_assigns"):
@@ -1073,7 +1149,7 @@ def run_backlog(
         out["message"] = (
             f"Would train {plan['n_missing']} week(s) "
             f"{plan['missing_weeks'][0]} .. {plan['missing_weeks'][-1]} "
-            f"into entry={entry_dir.name} + path={path_dir.name}."
+            f"into entry90={entry90_dir.name} + entry={entry_dir.name} + path={path_dir.name}."
         )
         out["patched_notebook"] = str(patched)
         return out
@@ -1085,14 +1161,15 @@ def run_backlog(
         timeout_sec=timeout_sec,
         cwd=REPO_DIR,
         executor=executor,
+        entry90_dir=entry90_dir,
         entry_dir=entry_dir,
         path_dir=path_dir,
-        include_90m=include_90m,
     )
     out["notebook_result"] = nb_result
     out["finished_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     after = plan_backlog(
+        entry90_dir=entry90_dir,
         entry_dir=entry_dir,
         path_dir=path_dir,
         asof=asof,
@@ -1111,7 +1188,7 @@ def run_backlog(
     else:
         out["message"] = (
             f"Trained through {plan['target_oot_monday']}; "
-            f"API can load weeks under {entry_dir.name} + {path_dir.name}"
+            f"API can load weeks under {entry90_dir.name} + {entry_dir.name} + {path_dir.name}"
         )
 
     man_fp = run_dir / f"manifest_{oot_first}_{plan['target_oot_monday']}_{stamp}.json"
@@ -1124,10 +1201,11 @@ def run_backlog(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=(
-            "Train missing strangle entry120+path OOT weeks through the last week "
+            "Train missing strangle entry90+entry120+path OOT weeks through the last week "
             "option data can support (rolling pipeline notebook)."
         )
     )
+    ap.add_argument("--entry90-dir", type=Path, default=None, help=f"default: {ENTRY90_MODEL_DIR}")
     ap.add_argument("--entry-dir", type=Path, default=None, help=f"default: {ENTRY_MODEL_DIR}")
     ap.add_argument("--path-dir", type=Path, default=None, help=f"default: {PATH_MODEL_DIR}")
     ap.add_argument(
@@ -1140,7 +1218,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--from-monday",
         default=None,
-        help="Override first OOT Monday to consider (default: first saved week)",
+        help="Override first OOT Monday to consider (default: week after last saved week)",
     )
     ap.add_argument(
         "--target-monday",
@@ -1187,7 +1265,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--include-90m",
         action="store_true",
-        help="direct executor: also train the entry y90 model (not used by the API)",
+        help="no-op, kept for old invocations: entry y90 is always trained",
     )
     ap.add_argument(
         "--combine-since",
@@ -1199,11 +1277,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
 
+    entry90_dir = Path(args.entry90_dir or ENTRY90_MODEL_DIR)
     entry_dir = Path(args.entry_dir or ENTRY_MODEL_DIR)
     path_dir = Path(args.path_dir or PATH_MODEL_DIR)
 
     if args.plan_only:
         plan = plan_backlog(
+            entry90_dir=entry90_dir,
             entry_dir=entry_dir,
             path_dir=path_dir,
             asof=args.asof,
@@ -1227,6 +1307,7 @@ def main(argv: list[str] | None = None) -> int:
         execute = False
 
     result = run_backlog(
+        entry90_dir=entry90_dir,
         entry_dir=entry_dir,
         path_dir=path_dir,
         notebook=args.notebook,
@@ -1238,7 +1319,6 @@ def main(argv: list[str] | None = None) -> int:
         timeout_sec=int(args.timeout_sec),
         skip_target_catchup=bool(args.skip_target_catchup),
         executor=args.executor,
-        include_90m=bool(args.include_90m),
         combine_since=args.combine_since,
     )
     print(json.dumps(result, indent=2, default=str))

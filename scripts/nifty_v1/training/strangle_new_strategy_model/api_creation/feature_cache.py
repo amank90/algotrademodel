@@ -1,4 +1,4 @@
-"""Load pre-scored entry candidates + path steps from the trend scored book (historical replay)."""
+"""Load pre-scored entry clocks + path steps from the weekly fine-tune book (historical replay)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,7 +6,12 @@ from typing import Any
 
 import pandas as pd
 
-from config import COMBINE_ENTRY_DIR, SCORED_BOOK_DIR  # noqa: F401 — COMBINE used below
+from config import (  # noqa: F401 — COMBINE used below
+    COMBINE_ENTRY_DIR,
+    SCORED_BOOK_DIR,
+    SCORED_ENTRIES_PARQUET,
+    SCORED_PATH_STEPS_PARQUET,
+)
 
 _ENTRIES: pd.DataFrame | None = None
 _PATH_STEPS: pd.DataFrame | None = None
@@ -26,11 +31,11 @@ _TREND_FILTER_COLS = (
 
 
 def _entries_path() -> Path:
-    return Path(SCORED_BOOK_DIR) / "scored_entries_trend.parquet"
+    return Path(SCORED_ENTRIES_PARQUET)
 
 
 def _path_steps_path() -> Path:
-    return Path(SCORED_BOOK_DIR) / "scored_path_steps_trend.parquet"
+    return Path(SCORED_PATH_STEPS_PARQUET)
 
 
 def scored_book_available() -> bool:
@@ -174,8 +179,9 @@ def candidates_at(
     expiry: str | None = None,
 ) -> list[dict[str, Any]]:
     """
-    Return scored-book rows at entry_datetime==ts as decide candidates.
-    Scored book has p120 + filters but not live premiums — overlay pe/ce/spot from request.
+    Return scored-book rows at entry_datetime==ts as decide candidates (the book keeps
+    only the max min(p90, p120) wing per clock).
+    Scored book has p90/p120 + filters but not live premiums — overlay pe/ce/spot from request.
     """
     df = load_scored_entries()
     ts = pd.Timestamp(ts).floor("min")
@@ -192,6 +198,7 @@ def candidates_at(
         row["pe_strike"] = float(r["pe_strike"])
         row["ce_strike"] = float(r["ce_strike"])
         row["p120"] = float(r["p120"])
+        row["p90"] = float(r["p90"])
         row["expiry"] = str(pd.Timestamp(r["ExpiryDate"]).date()) if "ExpiryDate" in r else expiry
         if pe_close is not None:
             row["pe_close"] = float(pe_close)
@@ -242,7 +249,7 @@ def combine_feature_row(
 ) -> dict[str, Any] | None:
     """
     One wing's entry feature row from combine (built from NIFTY_OPTION_PROCESSED_*).
-    Match wing_k (+ optional strikes). Does **not** include p120 — call predict_entry.
+    Match wing_k (+ optional strikes). Does **not** include p90/p120 — call the entry models.
     """
     ts = pd.Timestamp(ts).floor("min")
     try:
@@ -268,6 +275,7 @@ def combine_feature_row(
     out = {k: r[k] for k in r.index}
     out["wing_k"] = int(r["wing_k"])
     out.pop("p120", None)  # never trust a stale score col if present
+    out.pop("p90", None)
     return out
 
 
@@ -288,7 +296,7 @@ def status() -> dict[str, Any]:
         "warmed_path_days": {k: len(v) for k, v in _DAY_PATH.items()},
         "note": (
             "Entry features come from combine_data_strangle_fwd_* (PROCESSED-derived); "
-            "API runs predict_entry for p120. Scored book is only for historical path "
+            "API runs the entry90 + entry120 models for p90/p120. Scored book is only for historical path "
             "p_path warm at prepare / optional use_scored_book. "
             "pe_close/ce_close still come from /decide body."
         ),

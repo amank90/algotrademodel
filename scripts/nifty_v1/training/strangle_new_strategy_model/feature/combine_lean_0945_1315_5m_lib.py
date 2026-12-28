@@ -537,14 +537,23 @@ def _roll_hl_before(
     return float(np.nanmax(highs[j0:i])), float(np.nanmin(lows[j0:i]))
 
 
-def build_trend_sr(repo: Path) -> pd.DataFrame:
+def build_trend_sr(
+    repo: Path,
+    spot: pd.DataFrame | None = None,
+    only_days: Iterable[pd.Timestamp] | None = None,
+) -> pd.DataFrame:
     """Path efficiency (session/30m/1h), move_vs_r5, and multi-window S/R breaks.
 
     All signals are evaluated at minute t using only bars up to t (or t-1 for
     break thresholds). Windows shorter than requested fall back to day open (09:15).
+
+    ``spot`` (Date, High, Low, Close) replaces NIFTY_SPOT.csv; ``only_days`` limits
+    which days are emitted (earlier days in ``spot`` still feed the priors).
     """
-    spot = pd.read_csv(repo / "data" / "raw_data" / "nifty" / "NIFTY_SPOT.csv", parse_dates=["Date"])
+    if spot is None:
+        spot = pd.read_csv(repo / "data" / "raw_data" / "nifty" / "NIFTY_SPOT.csv", parse_dates=["Date"])
     spot = spot.loc[spot["Date"] >= "2020-11-01"].copy()
+    keep_days = None if only_days is None else {pd.Timestamp(d).normalize() for d in only_days}
     spot["day"] = spot["Date"].dt.normalize()
     spot["minute"] = spot["Date"].dt.hour * 60 + spot["Date"].dt.minute
     paths: dict[pd.Timestamp, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
@@ -584,6 +593,8 @@ def build_trend_sr(repo: Path) -> pd.DataFrame:
     entry1 = ENTRY_END.hour * 60 + ENTRY_END.minute
     rows: list[dict] = []
     for day, (mins, highs, lows, closes) in paths.items():
+        if keep_days is not None and day not in keep_days:
+            continue
         if not np.any(mins == ANCHOR_0915):
             continue
         i0 = int(np.flatnonzero(mins == ANCHOR_0915)[0])
@@ -780,8 +791,11 @@ def build_trend_sr(repo: Path) -> pd.DataFrame:
             )
 
     out = pd.DataFrame(rows)
+    if keep_days is not None and out.empty:
+        return pd.DataFrame({"Datetime": pd.Series(dtype="datetime64[ns]")})
     out["Datetime"] = out["Datetime"].astype("datetime64[ns]")
-    print(f"Trend+SR minutes={len(out):,}")
+    if keep_days is None:
+        print(f"Trend+SR minutes={len(out):,}")
     return out
 
 

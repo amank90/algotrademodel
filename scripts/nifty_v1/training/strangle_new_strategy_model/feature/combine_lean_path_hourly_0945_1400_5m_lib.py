@@ -16,6 +16,8 @@ Example path for entry 09:45:
   predict at 14:15 → exit 15:15 (EOD / last horizon)
 
 Entry window: 09:45 → 14:00 (so last EOD prediction at 14:15 stays after entry).
+Rows whose exit was not the scheduled min(entry+h, 15:15) (e.g. missing tape
+bars) are dropped, so every check sits at exit − 60m on the strategy schedule.
 """
 from __future__ import annotations
 
@@ -29,9 +31,10 @@ import pandas as pd
 
 import combine_lean_0945_1315_5m_lib as base
 
-# Path hold labels: start at 120m so entry 09:45 → first check 10:45→11:45,
-# then 180/240/… → EOD. (90m excluded — too close to entry for hourly hold.)
-PATH_HORIZONS_MIN = (120, 180, 240, 300, 360)
+# Only the checks the strategy/API uses: entry 120m model covers entry→+120m,
+# then path checks at entry+120 (→+180m exit), +180, +240, … → EOD.
+# Must match api_creation/config.py STRATEGY["path_horizons_min"].
+PATH_HORIZONS_MIN = (180, 240, 300, 360)
 PRED_LEAD_MIN = 60
 POS_THRESHOLD = 0.0
 
@@ -387,6 +390,12 @@ def expand_path_steps(entries: pd.DataFrame) -> pd.DataFrame:
             if exit_raw is None or pd.isna(exit_raw):
                 continue
             exit_ts = pd.Timestamp(exit_raw)
+            sched_exit = min(
+                entry_ts + pd.Timedelta(minutes=int(h)),
+                entry_ts.normalize() + pd.Timedelta(minutes=eod_min),
+            )
+            if exit_ts != sched_exit:
+                continue
             pred_ts = exit_ts - pd.Timedelta(minutes=PRED_LEAD_MIN)
             if pred_ts <= entry_ts:
                 continue

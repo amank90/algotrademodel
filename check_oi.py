@@ -22,25 +22,86 @@ import requests
 BASE = "https://api.upstox.com"
 OUT_CSV = Path(__file__).resolve().parent / "nifty_oi_1m.csv"
 ENV_FILE = Path(__file__).resolve().parent / "fetch_data_script" / ".env"
+TOKEN_VAR = "UPSTOX_ACCESS_TOKEN"
+NIFTY_KEY = "NSE_INDEX|Nifty 50"
+# Process environment at import time, so a later .env refresh is still seen.
+_PROCESS_TOKEN = (os.environ.get(TOKEN_VAR) or "").strip()
+
+
+class UpstoxError(RuntimeError):
+    pass
+
+
+def _read_env_file(path):
+    values = {}
+    path = Path(path)
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            key, sep, value = line.strip().removeprefix("export ").partition("=")
+            if sep and not key.startswith("#"):
+                values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def find_token(env_files=()):
+    """UPSTOX_ACCESS_TOKEN from the process environment, else the first .env that has it."""
+    if _PROCESS_TOKEN:
+        return _PROCESS_TOKEN
+    for path in (*env_files, ENV_FILE):
+        token = _read_env_file(path).get(TOKEN_VAR, "").strip()
+        if token:
+            return token
+    return (os.environ.get(TOKEN_VAR) or "").strip()
 
 
 def load_token():
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.strip().partition("=")
-            if sep and not key.startswith("#"):
-                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-    return os.environ.get("UPSTOX_ACCESS_TOKEN") or getpass.getpass("Upstox token (hidden): ")
+    for key, value in _read_env_file(ENV_FILE).items():
+        os.environ.setdefault(key, value)
+    return find_token() or getpass.getpass("Upstox token (hidden): ")
+
+
+def api_get(token, path, **params):
+    """GET an Upstox endpoint; raises UpstoxError on failure."""
+    try:
+        reply = requests.get(BASE + path, params=params, timeout=15,
+                             headers={"Accept": "application/json", "Authorization": f"Bearer {token}"})
+    except requests.RequestException as exc:
+        raise UpstoxError(f"Upstox request failed: {exc}") from exc
+    if reply.status_code == 401:
+        raise UpstoxError("Upstox rejected the token. Copy it again with the copy icon.")
+    if not reply.ok:
+        raise UpstoxError(f"Upstox returned error {reply.status_code}: {reply.text[:300]}")
+    return reply.json().get("data")
 
 
 def get(token, path, **params):
-    reply = requests.get(BASE + path, params=params, timeout=15,
-                         headers={"Accept": "application/json", "Authorization": f"Bearer {token}"})
-    if reply.status_code == 401:
-        sys.exit("Upstox rejected the token. Copy it again with the copy icon.")
-    if not reply.ok:
-        sys.exit(f"Upstox returned error {reply.status_code}: {reply.text[:300]}")
-    return reply.json().get("data")
+    try:
+        return api_get(token, path, **params)
+    except UpstoxError as exc:
+        sys.exit(str(exc))
+
+
+def option_contracts(token, expiry):
+    """{(strike, 'CE'|'PE'): instrument_key} for one Nifty expiry."""
+    rows = api_get(token, "/v2/option/contract", instrument_key=NIFTY_KEY, expiry_date=str(expiry)[:10]) or []
+    out = {}
+    for c in rows:
+        side = str(c.get("instrument_type", "")).upper()
+        if side in ("CE", "PE") and c.get("instrument_key") and c.get("strike_price") is not None:
+            out[(float(c["strike_price"]), side)] = c["instrument_key"]
+    return out
+
+
+def day_candles(token, key, day, today):
+    """1-minute candles [ts, open, high, low, close, volume, oi] for one day."""
+    key = quote(key, safe="")
+    day = str(day)[:10]
+    if day == str(today)[:10]:
+        path = f"/v3/historical-candle/intraday/{key}/minutes/1"
+    else:
+        path = f"/v3/historical-candle/{key}/minutes/1/{day}/{day}"
+    rows = (api_get(token, path) or {}).get("candles") or []
+    return sorted((r for r in rows if r[0][:10] == day), key=lambda r: r[0])
 
 
 def candles_for(token, key):

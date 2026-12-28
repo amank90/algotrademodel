@@ -39,14 +39,14 @@ LIVE_CUTOVER_DATE = None  # e.g. "2026-12-01"
 # Prediction data-source switch (same-day /decide vs historical replay testing)
 # ---------------------------------------------------------------------------
 # historical:  prepare/decide use canonical raw files (+ optional joined_cache for replay)
-# live_hybrid: same-day bars from live feed parquet/JSONL; priors/prior days from historical.
+# live_hybrid: same-day bars stored by /decide; priors/prior days from historical.
 #              /decide always builds features on-the-fly from live rings (no joined cache).
-# Runtime override: POST /models/load {"prediction_data_mode":"live_hybrid"}
+# Runtime override: POST /models/load {"prediction_data_mode":"historical"}
 # (does not change training DATA_SOURCE_MODE)
-PREDICTION_DATA_MODE = "historical"  # flip to "live_hybrid" for production same-day scoring
+PREDICTION_DATA_MODE = "live_hybrid"
 
-# Also write day-level + compactable parquet on every /feed/minute (recommended True)
-WRITE_LIVE_PARQUET_ON_FEED = True
+# Legacy minute_store switch; /decide keeps its own temporary day store.
+WRITE_LIVE_PARQUET_ON_FEED = False
 
 # ---------------------------------------------------------------------------
 # Schedule (Asia/Kolkata):
@@ -115,8 +115,9 @@ STRATEGY = {
     "reentry_cooldown_min": 15,
     "entry_clock_start": dt_time(9, 45),  # same as BT ENTRY_START (09:45–14:00)
     "entry_clock_end": dt_time(14, 0),
-    "feed_start": dt_time(9, 45),  # API accepts timestamps from here…
-    "feed_end": dt_time(14, 0),  # …through 14:00 (inclusive)
+    "feed_start": dt_time(9, 15),  # /decide stores minutes from the open…
+    "feed_end": dt_time(14, 15),  # …through the last possible exit (14:00 + 15m hold)
+    "input_wings": tuple(range(0, 11)),
     "slip_entry": 0.5 / 100.0,
     "slip_exit": 0.5 / 100.0,
     "pos_threshold": 2.0,

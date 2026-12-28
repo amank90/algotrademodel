@@ -1,6 +1,6 @@
 """Black–Scholes IV / Greeks for one-leg API (same formulas as process_nifty_option_data).
 
-Wing inputs on the wire are raw-style (price / OI / volume only). This module fills
+Wing inputs on the wire are raw-style (strike / price only). This module fills
 IV, delta, gamma, vega either from NIFTY_OPTION_PROCESSED_* (historical) or by
 computing on the fly (live / missing rows).
 """
@@ -131,6 +131,32 @@ def compute_greeks_row(
         "theta": float(th[0]),
         "source": "compute",
     }
+
+
+def add_tape_greeks(tape: pd.DataFrame) -> pd.DataFrame:
+    """Fill TimeToExpiry / IV / Delta / Gamma / Vega on an option tape (PROCESSED layout)."""
+    out = tape.copy()
+    exp_ts = pd.to_datetime(out["ExpiryDate"]).dt.normalize() + pd.Timedelta(
+        hours=NSE_EXPIRY_HOUR, minutes=NSE_EXPIRY_MINUTE
+    )
+    year_s = 365.25 * 24.0 * 3600.0
+    tte = (exp_ts - pd.to_datetime(out["Datetime"])).dt.total_seconds().to_numpy()
+    t = np.maximum(tte / year_s, 60.0 / year_s)
+    out["TimeToExpiry"] = t
+    S = out["Spot_Close"].to_numpy(dtype=float)
+    K = out["StrikePrice"].to_numpy(dtype=float)
+    price = out["Option_Close"].to_numpy(dtype=float)
+    r = np.full(len(out), RISK_FREE_RATE, dtype=float)
+    is_call = out["Option_Type"].astype(str).str.upper().eq("CE").to_numpy()
+    ok = np.isfinite(price) & np.isfinite(S) & np.isfinite(K) & (price > 0) & (S > 0) & (K > 0)
+    cols = {c: np.full(len(out), np.nan) for c in ("IV", "Delta", "Gamma", "Vega")}
+    if ok.any():
+        iv = _implied_volatility(price[ok], S[ok], K[ok], t[ok], r[ok], is_call[ok])
+        d, g, _, v = _bs_greeks(S[ok], K[ok], t[ok], r[ok], iv, is_call[ok])
+        cols["IV"][ok], cols["Delta"][ok], cols["Gamma"][ok], cols["Vega"][ok] = iv, d, g, v
+    for c, arr in cols.items():
+        out[c] = arr
+    return out
 
 
 def processed_path_for_year(year: int) -> Path:
@@ -315,7 +341,6 @@ def enrich_strangle_candidate(
     Fill pe/ce IV + greeks on a raw strangle candidate.
 
     Required raw fields: pe_strike, ce_strike, pe_close, ce_close.
-    Optional: pe_oi/ce_oi (or OpenInterest), pe_volume/ce_volume.
     """
     row = strip_pair_client_greeks(cand)
     exp = expiry or row.get("expiry") or row.get("ExpiryDate")
@@ -378,14 +403,7 @@ def enrich_strangle_candidate(
     row["ce_Vega"] = float(ce["vega"])
     row["pe_Gamma"] = float(pe["gamma"])
     row["ce_Gamma"] = float(ce["gamma"])
-    row["pair_credit_pct_spot"] = float((pe_close + ce_close) / spot * 100.0) if spot > 0 else float("nan")
-    # OI aliases
-    if row.get("pe_OI") is None:
-        row["pe_OI"] = float(row["pe_oi"]) if row.get("pe_oi") is not None else float("nan")
-    if row.get("ce_OI") is None:
-        row["ce_OI"] = float(row["ce_oi"]) if row.get("ce_oi") is not None else float("nan")
-    if np.isfinite(row.get("pe_OI", np.nan)) and np.isfinite(row.get("ce_OI", np.nan)):
-        row["pair_oi_sum"] = float(row["pe_OI"]) + float(row["ce_OI"])
+    row["pair_credit_pct_spot"] = float((pe_close + ce_close) / spot) if spot > 0 else float("nan")
     row["greek_source"] = f"{pe.get('source','?')}+{ce.get('source','?')}"
     return row
 

@@ -1,4 +1,4 @@
-"""Load one OOT week: entry120 + path LightGBM boosters."""
+"""Load one OOT week: entry90 + entry120 + path LightGBM boosters."""
 from __future__ import annotations
 
 import calendar
@@ -11,7 +11,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-from config import ENTRY_MODEL_DIR, PATH_MODEL_DIR
+from config import ENTRY90_MODEL_DIR, ENTRY_MODEL_DIR, PATH_MODEL_DIR
 
 _MONTH_ALIASES = {
     **{calendar.month_name[i].lower(): i for i in range(1, 13)},
@@ -26,10 +26,13 @@ class WeekModels:
     path: lgb.Booster | None = None
     entry_features: list[str] = field(default_factory=list)
     path_features: list[str] = field(default_factory=list)
+    entry90: lgb.Booster | None = None
+    entry90_features: list[str] = field(default_factory=list)
 
 
 class ModelStore:
     def __init__(self) -> None:
+        self.entry90_dir = ENTRY90_MODEL_DIR
         self.entry_dir = ENTRY_MODEL_DIR
         self.path_dir = PATH_MODEL_DIR
         self.active: WeekModels | None = None
@@ -38,14 +41,18 @@ class ModelStore:
         self._week_index: list[str] = []
         self._refresh_index()
 
+    @staticmethod
+    def _week_names(root) -> set[str]:
+        if not root.is_dir():
+            return set()
+        return {d.name for d in root.iterdir() if d.is_dir() and d.name[:4].isdigit()}
+
     def _refresh_index(self) -> None:
-        e = set()
-        p = set()
-        if self.entry_dir.is_dir():
-            e = {d.name for d in self.entry_dir.iterdir() if d.is_dir() and d.name[:4].isdigit()}
-        if self.path_dir.is_dir():
-            p = {d.name for d in self.path_dir.iterdir() if d.is_dir() and d.name[:4].isdigit()}
-        self._week_index = sorted(e & p)
+        self._week_index = sorted(
+            self._week_names(self.entry90_dir)
+            & self._week_names(self.entry_dir)
+            & self._week_names(self.path_dir)
+        )
 
     def available_weeks(self) -> list[str]:
         self._refresh_index()
@@ -86,13 +93,13 @@ class ModelStore:
         self._refresh_index()
         if not self._week_index:
             raise FileNotFoundError(
-                f"no common weeks under {self.entry_dir} and {self.path_dir}"
+                f"no common weeks under {self.entry90_dir}, {self.entry_dir} and {self.path_dir}"
             )
         mon = self.monday_of(oot_monday).isoformat()
         if mon in self._week_index:
             return mon
         raise FileNotFoundError(
-            f"OOT week '{mon}' missing (need both entry+path). Latest={self._week_index[-1]}"
+            f"OOT week '{mon}' missing (need entry90+entry120+path). Latest={self._week_index[-1]}"
         )
 
     def resolve_oot(
@@ -179,13 +186,17 @@ class ModelStore:
             and monday_arg is None,
         )
         mon = resolved["oot_monday"]
+        e90_pkl = self.entry90_dir / mon / "lgbm_binary_pos.pkl"
         e_pkl = self.entry_dir / mon / "lgbm_binary_pos.pkl"
         p_pkl = self.path_dir / mon / "lgbm_binary_pos.pkl"
-        if not e_pkl.is_file() or not p_pkl.is_file():
-            raise FileNotFoundError(f"missing entry/path pkl for {mon}")
+        if not e90_pkl.is_file() or not e_pkl.is_file() or not p_pkl.is_file():
+            raise FileNotFoundError(f"missing entry90/entry120/path pkl for {mon}")
 
+        entry90_bst, entry90_feats = self._load_booster(e90_pkl)
         entry_bst, entry_feats = self._load_booster(e_pkl)
         path_bst, path_feats = self._load_booster(p_pkl)
+        if not entry90_feats:
+            raise RuntimeError(f"entry90 features missing for {mon}")
         if not entry_feats:
             raise RuntimeError(f"entry features missing for {mon}")
         if not path_feats:
@@ -198,6 +209,8 @@ class ModelStore:
             path=path_bst,
             entry_features=entry_feats,
             path_features=path_feats,
+            entry90=entry90_bst,
+            entry90_features=entry90_feats,
         )
         self.loaded = True
         fri = (oot + pd.Timedelta(days=4)).date().isoformat()
@@ -211,8 +224,10 @@ class ModelStore:
             "oot_week": mon,
             "oot_start": mon,
             "train_end": (oot - pd.Timedelta(days=3)).date().isoformat(),
+            "n_entry90_features": len(entry90_feats),
             "n_entry_features": len(entry_feats),
             "n_path_features": len(path_feats),
+            "entry90_model_dir": str(self.entry90_dir / mon),
             "entry_model_dir": str(self.entry_dir / mon),
             "path_model_dir": str(self.path_dir / mon),
             **pred_win,
@@ -254,6 +269,15 @@ class ModelStore:
             dtype=float,
         )
         return float(self.active.entry.predict(x)[0])
+
+    def predict_entry90(self, feature_row: dict[str, Any]) -> float:
+        if not self.active or self.active.entry90 is None:
+            raise RuntimeError("entry90 model not loaded")
+        x = np.array(
+            [[float(feature_row.get(c, np.nan)) for c in self.active.entry90_features]],
+            dtype=float,
+        )
+        return float(self.active.entry90.predict(x)[0])
 
     def predict_path(self, feature_row: dict[str, Any]) -> float:
         if not self.active or self.active.path is None:

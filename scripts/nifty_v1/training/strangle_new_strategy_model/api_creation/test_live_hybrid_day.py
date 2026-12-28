@@ -4,8 +4,8 @@ Usage (API already running):
   python test_live_hybrid_day.py 2026-12-23
 
 The only argument is the trade date. The script finds the local API on
-8102 (server) or 8089 (local Flask), loads that week's model, feeds raw
-minutes, and decides on the locked entry/exit clocks through 15:15.
+8102 (server) or 8089 (local Flask), loads that week's model, and calls
+/decide every minute from 09:15 through 15:15.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from strategy_engine import wing_pair_strikes
 ROOT = Path(__file__).resolve().parent
 PORTS = (8102, 8089)
 TIMEOUT_SEC = 300
-WINGS = tuple(int(k) for k in STRATEGY["wings_allow"])
+WINGS = tuple(int(k) for k in STRATEGY["input_wings"])
 
 
 def _post(base: str, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -80,7 +80,7 @@ def _raw_day(day: pd.Timestamp) -> pd.DataFrame:
         raise SystemExit(f"raw options missing: {fp}")
     table = pq.read_table(
         fp,
-        columns=["Datetime", "ExpiryDate", "StrikePrice", "CE/PE", "Close", "Volume", "OpenInterest"],
+        columns=["Datetime", "ExpiryDate", "StrikePrice", "CE/PE", "Close"],
         filters=[
             ("Datetime", ">=", pd.Timestamp(f"{day.date()} 09:15")),
             ("Datetime", "<=", pd.Timestamp(f"{day.date()} 15:15")),
@@ -95,14 +95,12 @@ def _raw_day(day: pd.Timestamp) -> pd.DataFrame:
     return opt
 
 
-def next_nearest_expiry(opt: pd.DataFrame, day: pd.Timestamp) -> str:
+def nearest_expiry(opt: pd.DataFrame, day: pd.Timestamp) -> str:
     expiries = sorted(pd.Timestamp(x).normalize() for x in opt["ExpiryDate"].dropna().unique())
     open_exps = [e for e in expiries if e >= day.normalize()]
-    if len(open_exps) < 2:
-        raise SystemExit(
-            f"need next-nearest expiry on {day.date()}; found {[str(e.date()) for e in open_exps]}"
-        )
-    return str(open_exps[1].date())
+    if not open_exps:
+        raise SystemExit(f"no open expiry on {day.date()}")
+    return str(open_exps[0].date())
 
 
 def _index_spot_vix(day: str, spot: pd.DataFrame, vix: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, str, str]:
@@ -127,18 +125,11 @@ def _row_at(frame: pd.DataFrame, ts: pd.Timestamp) -> pd.Series:
     return row
 
 
-def _leg(minute: pd.DataFrame, side: str, strike: float) -> pd.Series | None:
-    hit = minute.loc[(minute["CE_PE"] == side) & (minute["StrikePrice"].astype(float) == float(strike))]
-    if hit.empty:
-        return None
-    return hit.iloc[-1]
-
-
 def build_minutes(day: str, expiry: str, spot: pd.DataFrame, vix: pd.DataFrame, opt: pd.DataFrame) -> dict[str, dict]:
     spot_i, vix_i, scol, vcol = _index_spot_vix(day, spot, vix)
     book = opt.loc[opt["ExpiryDate"] == pd.Timestamp(expiry)]
     minutes: dict[str, dict] = {}
-    for ts in pd.date_range(f"{day} 09:45", f"{day} 15:15", freq="min"):
+    for ts in pd.date_range(f"{day} 09:15", f"{day} 15:15", freq="min"):
         try:
             srow = _row_at(spot_i, ts)
             vrow = _row_at(vix_i, ts)
@@ -147,30 +138,14 @@ def build_minutes(day: str, expiry: str, spot: pd.DataFrame, vix: pd.DataFrame, 
         px = float(srow[scol])
         minute = book.loc[book["Datetime"] == ts]
         candidates: list[dict[str, Any]] = []
-        quotes: dict[tuple[str, float], float] = {}
-        for side in ("CE", "PE"):
-            side_rows = minute.loc[minute["CE_PE"] == side]
-            for _, row in side_rows.iterrows():
-                quotes[(side, float(row["StrikePrice"]))] = float(row["Close"])
+        quotes = {(r.CE_PE, float(r.StrikePrice)): float(r.Close) for r in minute.itertuples(index=False)}
         for wing_k in WINGS:
             pe_strike, ce_strike = wing_pair_strikes(px, wing_k)
-            pe = _leg(minute, "PE", pe_strike)
-            ce = _leg(minute, "CE", ce_strike)
-            if pe is None or ce is None:
-                continue
-            candidates.append(
-                {
-                    "wing_k": int(wing_k),
-                    "pe_strike": float(pe_strike),
-                    "ce_strike": float(ce_strike),
-                    "pe_close": float(pe["Close"]),
-                    "ce_close": float(ce["Close"]),
-                    "pe_oi": float(pe["OpenInterest"]) if pd.notna(pe["OpenInterest"]) else 0.0,
-                    "ce_oi": float(ce["OpenInterest"]) if pd.notna(ce["OpenInterest"]) else 0.0,
-                    "pe_volume": float(pe["Volume"]) if pd.notna(pe["Volume"]) else 0.0,
-                    "ce_volume": float(ce["Volume"]) if pd.notna(ce["Volume"]) else 0.0,
-                }
-            )
+            pe, ce = quotes.get(("PE", pe_strike)), quotes.get(("CE", ce_strike))
+            if pe and ce:
+                candidates.append(
+                    {"wing_k": wing_k, "pe_strike": pe_strike, "ce_strike": ce_strike, "pe_close": pe, "ce_close": ce}
+                )
         minutes[str(ts)] = {
             "datetime": str(ts),
             "expiry": expiry,
@@ -179,32 +154,8 @@ def build_minutes(day: str, expiry: str, spot: pd.DataFrame, vix: pd.DataFrame, 
             "spot_low": float(srow["Low"]) if "Low" in srow and pd.notna(srow["Low"]) else px,
             "vix_close": float(vrow[vcol]),
             "candidates": candidates,
-            "quotes": quotes,
         }
     return minutes
-
-
-def _is_entry_clock(ts: pd.Timestamp) -> bool:
-    t = ts.time()
-    if t < STRATEGY["entry_clock_start"] or t > STRATEGY["entry_clock_end"]:
-        return False
-    minute = ts.hour * 60 + ts.minute
-    start = STRATEGY["entry_clock_start"].hour * 60 + STRATEGY["entry_clock_start"].minute
-    step = int(STRATEGY["entry_clock_step_min"])
-    return (minute - start) % step == 0
-
-
-def _is_5m(ts: pd.Timestamp) -> bool:
-    return int(ts.minute) % int(STRATEGY["decide_bar_min"]) == 0
-
-
-def _marks(payload: dict[str, Any], entry: dict[str, Any]) -> tuple[float, float] | None:
-    quotes = payload.get("quotes") or {}
-    pe = quotes.get(("PE", float(entry["pe_strike"])))
-    ce = quotes.get(("CE", float(entry["ce_strike"])))
-    if pe is None or ce is None:
-        return None
-    return float(pe), float(ce)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -222,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     spot = load_spot()
     vix = load_vix()
     opt = _raw_day(day_ts)
-    expiry = next_nearest_expiry(opt, day_ts)
+    expiry = nearest_expiry(opt, day_ts)
     print(f"expiry {expiry}", flush=True)
     minutes = build_minutes(day, expiry, spot, vix, opt)
 
@@ -264,106 +215,43 @@ def main(argv: list[str] | None = None) -> int:
     events: list[dict[str, Any]] = []
     fails: list[dict[str, Any]] = []
     entry: dict[str, Any] | None = None
-    stamps = [str(ts) for ts in pd.date_range(f"{day} 09:45", f"{day} 15:15", freq="min")]
+    stamps = [str(ts) for ts in pd.date_range(f"{day} 09:15", f"{day} 15:15", freq="min")]
     n_decide = 0
-    for i, key in enumerate(stamps):
-        ts = pd.Timestamp(key)
+    for key in stamps:
         payload = minutes.get(key)
         if payload is None:
             fails.append({"datetime": key, "step": "data", "error": "spot/vix minute missing"})
             continue
-        feed_body = {
+        body = {
             "datetime": key,
             "expiry": expiry,
             "spot_close": payload["spot_close"],
             "spot_high": payload["spot_high"],
             "spot_low": payload["spot_low"],
             "vix_close": payload["vix_close"],
-            "candidates": payload["candidates"],
+            "wings": payload["candidates"],
         }
         if entry is not None:
-            marks = _marks(payload, entry)
-            if marks is not None:
-                feed_body["pe_close"] = marks[0]
-                feed_body["ce_close"] = marks[1]
-                feed_body["pe_strike"] = float(entry["pe_strike"])
-                feed_body["ce_strike"] = float(entry["ce_strike"])
-        fc, fb = _post(base, "/feed/minute", feed_body)
-        if fc != 200:
-            fails.append({"datetime": key, "step": "feed", "error": fb.get("error") or fb})
-            continue
-
-        decide_body: dict[str, Any] | None = None
-        if entry is None and _is_entry_clock(ts):
-            if not payload["candidates"]:
-                fails.append({"datetime": key, "step": "data", "error": "no exact strangle wings"})
-                continue
-            decide_body = {
-                "mode": "auto",
-                "datetime": key,
-                "expiry": expiry,
-                "spot_close": payload["spot_close"],
-                "spot_high": payload["spot_high"],
-                "spot_low": payload["spot_low"],
-                "vix_close": payload["vix_close"],
-                "candidates": payload["candidates"],
-            }
-        elif entry is not None and _is_5m(ts):
-            marks = _marks(payload, entry)
-            if marks is None:
-                fails.append({"datetime": key, "step": "decide", "error": "open-leg marks missing"})
-                continue
-            decide_body = {
-                "mode": "auto",
-                "datetime": key,
-                "expiry": expiry,
-                "spot_close": payload["spot_close"],
-                "vix_close": payload["vix_close"],
-                "pe_close": marks[0],
-                "ce_close": marks[1],
-                "entry_details": entry,
-            }
-        if decide_body is None:
-            continue
-
-        dc, db = _post(base, "/decide", decide_body)
+            body["entry"] = entry
+        dc, db = _post(base, "/decide", body)
         n_decide += 1
         if dc != 200 or not db.get("ok"):
             fails.append({"datetime": key, "step": "decide", "error": db.get("error") or db})
             continue
-        res = db.get("result") or {}
-        action = str(res.get("action"))
+        action = str(db.get("action"))
         actions[action] += 1
-        if res.get("reason"):
-            reasons[str(res.get("reason"))] += 1
-        if res.get("exit_reason"):
-            reasons["exit:" + str(res.get("exit_reason"))] += 1
+        if db.get("reason"):
+            reasons[str(db.get("reason"))] += 1
         if action == "enter":
-            entry = res.get("entry_details") or db.get("entry_details")
-            events.append(
-                {
-                    "datetime": key,
-                    "action": "enter",
-                    "wing_k": (entry or {}).get("wing_k"),
-                    "pe_strike": (entry or {}).get("pe_strike"),
-                    "ce_strike": (entry or {}).get("ce_strike"),
-                    "feature_source": db.get("feature_source"),
-                }
-            )
-            print("ENTER", key, (entry or {}).get("wing_k"), flush=True)
+            entry = db["entry"]
+            events.append(db)
+            print("ENTER", key, db.get("wing_k"), flush=True)
         elif action == "exit":
-            events.append(
-                {
-                    "datetime": key,
-                    "action": "exit",
-                    "exit_reason": res.get("exit_reason"),
-                    "premium_return_pct": res.get("premium_return_pct"),
-                }
-            )
-            print("EXIT", key, res.get("exit_reason"), flush=True)
+            events.append(db)
+            print("EXIT", key, db.get("reason"), flush=True)
             entry = None
-        if n_decide % 6 == 0:
-            print(f"replay {key} action={action} entries={db.get('entries_today')}", flush=True)
+        if n_decide % 60 == 0:
+            print(f"replay {key} action={action}", flush=True)
 
     report = {
         "api": "strangle_sell",
